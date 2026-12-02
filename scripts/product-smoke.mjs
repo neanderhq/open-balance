@@ -508,7 +508,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       await fresh.goto(reset);
       await fresh.getByLabel(/^New password/).fill(password+"-invalid");
       await fresh.getByRole("button",{name:"Reset password",exact:true}).click();
-      await expect(fresh.getByRole("alert")).toHaveText(/unavailable or expired/);
+      await expect(fresh.getByRole("alert").filter({hasText:/unavailable or expired/})).toBeVisible();
       const refreshedOwner=await native.tokenFor(ownerEmail,password+"-changed");
 
       await freshContext.close();
