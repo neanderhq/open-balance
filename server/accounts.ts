@@ -1,7 +1,8 @@
 import { createHash, createHmac, randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { access, nativeAuth, type Actor } from "./auth";
+import { managedAccountCode } from "./account-links";
+import { access, type Actor } from "./auth";
 import { allowRecipient, origin, requireRecipient, secret } from "./config";
 import { database, logActivity, one, transaction } from "./db";
 import { dispatch } from "./deliveries";
@@ -43,24 +44,11 @@ export async function sendAccountEmail(kind: "verify" | "reset", input: { actor:
   if (("actor" in input && input.actor.verified) || !allowRecipient(target)) return { requested: true };
   const reservation = await reserveAuthRequest(kind, target);
   if (!reservation) return { requested: true };
-  let link;
-  try {
-    const auth = nativeAuth();
-    if (kind === "reset") {
-      await auth.getUserByEmail(target);
-      link = await auth.generatePasswordResetLink(target);
-    } else {
-      link = await auth.generateEmailVerificationLink(target);
-    }
-  } catch (error) {
-    const code = (error as { code?: string }).code;
-    if (kind === "reset" && (code === "auth/user-not-found" || code === "auth/email-not-found")) return { requested: true };
-    throw error;
-  }
+  const appOrigin = origin();
+  const code = await managedAccountCode(kind, target);
+  if (code === null) return { requested: true };
   const mode = kind === "verify" ? "verifyEmail" : "resetPassword";
-  const code = new URL(link).searchParams.get("oobCode");
-  if (!code) throw new Error("Identity provider returned no action code");
-  const url = origin() + "/account-action#" + new URLSearchParams({ mode, oobCode: code });
+  const url = appOrigin + "/account-action#" + new URLSearchParams({ mode, oobCode: code });
   const isVerify = kind === "verify";
   const id = await transaction(client => enqueue(client, {
     key: reservation.key, kind, expires: new Date(Date.now() + 15 * 60 * 1000),

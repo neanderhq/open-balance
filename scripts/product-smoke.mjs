@@ -41,10 +41,12 @@ async function readRequest(request) {
   return Buffer.concat(chunks);
 }
 
-async function protocolServer() {
+async function protocolServer(native) {
   const recipients = new Set([ownerEmail,financeEmail,billingEmail,outsiderEmail]);
   const messages = [];
   const objects = new Map();
+  const accountRequests = [];
+  let loseAccountResponse = false;
   let schedule;
   let outcome = "accepted";
   function hashes(bytes) {
@@ -55,6 +57,33 @@ async function protocolServer() {
   const server = createServer(async (request,response) => {
     try {
       const url = new URL(request.url,"http://127.0.0.1");
+      const accountPath = "/cloud/auth/account-link";
+      const audience = "http://" + request.headers.host + accountPath;
+      if (url.pathname === "/computeMetadata/v1/instance/service-accounts/default/identity") {
+        assert.equal(request.headers["metadata-flavor"],"Google");
+        assert.equal(url.searchParams.get("audience"),audience);
+        const payload = Buffer.from(JSON.stringify({aud:audience,exp:Math.floor(Date.now()/1000)+3600,sub:"123456"})).toString("base64url");
+        response.writeHead(200,{"metadata-flavor":"Google"});
+        return response.end("open-balance-fixture." + payload + ".signature");
+      }
+      if (url.pathname === accountPath && request.method === "POST") {
+        const header = request.headers.authorization ?? "";
+        assert.match(header,/^Bearer open-balance-fixture\.[\w-]+\.signature$/);
+        const claims = JSON.parse(Buffer.from(header.split(".")[1],"base64url").toString());
+        assert.equal(claims.aud,audience);
+        const data = JSON.parse((await readRequest(request)).toString());
+        assert.deepEqual(Object.keys(data).sort(),["email","purpose"]);
+        assert.ok(recipients.has(data.email));
+        assert.ok(["reset","verify"].includes(data.purpose));
+        accountRequests.push(data);
+        const code = await native.accountCode(data.purpose,data.email);
+        if (loseAccountResponse) {
+          loseAccountResponse = false;
+          request.socket.destroy();
+          return;
+        }
+        return sendJson(response,200,code === null ? {status:"no_action"} : {status:"issued",code},{"cache-control":"no-store"});
+      }
       if (url.pathname === "/v2/email/outbound-emails" && request.method === "POST") {
         const data = JSON.parse((await readRequest(request)).toString());
         assert.equal(data.Destination.ToAddresses.length,1);
@@ -108,8 +137,9 @@ async function protocolServer() {
   await new Promise((resolve,reject) => server.listen(0,"127.0.0.1",resolve).once("error",reject));
   return {
     url:"http://127.0.0.1:" + server.address().port,
-    messages, objects, get schedule() { return schedule; },
+    messages, objects, accountRequests, get schedule() { return schedule; },
     fail: state => { outcome = state; },
+    failAccountResponse: () => { loseAccountResponse = true; },
     close: () => new Promise(resolve => server.close(resolve)),
   };
 }
@@ -161,7 +191,20 @@ async function firebaseFixture() {
       assert.equal(res.status,200);
       return (await res.json()).idToken;
     };
-    return {url,project,tenant,tokenFor,close};
+    const accountCode = async (purpose, email) => {
+      const endpoint = url+"/identitytoolkit.googleapis.com/v1/projects/"+project+"/tenants/"+tenant+"/accounts:sendOobCode";
+      const res = await fetch(endpoint,{
+        method:"POST",headers:{authorization:"Bearer owner","content-type":"application/json"},
+        body:JSON.stringify({requestType:purpose==="verify"?"VERIFY_EMAIL":"PASSWORD_RESET",email,returnOobLink:true}),
+      });
+      const value = await res.json();
+      if (!res.ok && ["EMAIL_NOT_FOUND","USER_NOT_FOUND"].includes(value.error?.message)) return null;
+      assert.equal(res.status,200);
+      const code = new URL(value.oobLink).searchParams.get("oobCode");
+      assert.ok(code);
+      return code;
+    };
+    return {url,project,tenant,tokenFor,accountCode,close};
   } catch (error) {
     await close();
     throw error;
@@ -274,7 +317,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
   const native = await firebaseFixture();
   let protocol;
   try {
-    protocol = await protocolServer();
+    protocol = await protocolServer(native);
   } catch (error) {
     await native.close();
     throw error;
@@ -283,6 +326,8 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
     NEANDER_AUTH_PROJECT_ID:native.project,NEANDER_AUTH_TENANT_ID:native.tenant,
     NEANDER_AUTH_DOMAIN:native.project+".example.test",NEANDER_AUTH_API_KEY:"open-balance-fixture",NEANDER_AUTH_PROVIDERS:"password",
     FIREBASE_AUTH_EMULATOR_HOST:new URL(containerUrl(native.url)).host,OPEN_BALANCE_LOCAL_AUTH_URL:native.url,
+    NEANDER_AUTH_ACCOUNT_LINK_URL:new URL("/cloud/auth/account-link",containerUrl(protocol.url)).href,
+    GCE_METADATA_HOST:new URL(containerUrl(protocol.url)).host,METADATA_SERVER_DETECTION:"assume-present",
     AWS_ENDPOINT_URL:containerUrl(protocol.url),AWS_REGION:"ap-south-1",AWS_ACCESS_KEY_ID:"fixture-key",AWS_SECRET_ACCESS_KEY:"fixture-secret",
     AWS_SES_CONFIGURATION_SET:"open-balance-fixture",NEANDER_EMAIL_FROM:"sender@example.test",
     AWS_SCHEDULER_GROUP:"open-balance-fixture",AWS_SCHEDULER_EXECUTION_ROLE_ARN:"arn:aws:iam::000000000000:role/fixture",
@@ -347,6 +392,13 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       await owner.goto(origin);
       await owner.getByRole("heading",{name:"Sign in to Open Balance"}).waitFor();
       await audit(owner,"01-entry");
+      const refusedTarget = await call("/reset",undefined,"POST",{email:"outside-allowlist@example.test"});
+      assert.deepEqual(await refusedTarget.json(),{requested:true});
+      assert.equal(protocol.accountRequests.length,0);
+      const missingAccount = await call("/reset",undefined,"POST",{email:outsiderEmail});
+      assert.deepEqual(await missingAccount.json(),{requested:true});
+      assert.deepEqual(protocol.accountRequests,[{purpose:"reset",email:outsiderEmail}]);
+      assert.equal(protocol.messages.length,0);
       await register(owner,ownerEmail);
       await verifyAccount(owner,protocol.messages,origin,ownerEmail);
       await owner.getByRole("heading",{name:"Create a workspace"}).waitFor();
@@ -403,6 +455,14 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       await audit(finance,"06-invited-finance");
       await finance.getByRole("button",{name:"Accept Finance invitation"}).click();
       await finance.getByRole("heading",{name:"Open Balance workspace"}).waitFor();
+      const beforeLoss = { links:protocol.accountRequests.length,mail:protocol.messages.length };
+      protocol.failAccountResponse();
+      const lostCode = await call("/reset",undefined,"POST",{email:financeEmail});
+      assert.equal(lostCode.status,503);
+      assert.deepEqual(await lostCode.json(),{error:"The request could not complete. Try again."});
+      assert.deepEqual(await (await call("/reset",undefined,"POST",{email:financeEmail})).json(),{requested:true});
+      assert.equal(protocol.accountRequests.length,beforeLoss.links+1);
+      assert.equal(protocol.messages.length,beforeLoss.mail);
 
       const ownerToken=await native.tokenFor(ownerEmail);
       const financeToken=await native.tokenFor(financeEmail);
