@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
+import { CRC32C } from "@google-cloud/storage";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -17,7 +18,10 @@ const billingEmail = "billing@example.test";
 const outsiderEmail = "outsider@example.test";
 const workspaceName = "Cobalt Stair Studio";
 const customerName = "Écoute — 東京 — <Harbor & Finch> Analytics";
+const longCustomer = "Málaga <Finance & Operations> — " + "SociétéInternationale".repeat(4);
 const captures = process.env.OPEN_BALANCE_EVIDENCE_DIR;
+const walkthrough = process.env.OPEN_BALANCE_WALKTHROUGH === "1";
+const phone = process.env.OPEN_BALANCE_PHONE === "1";
 
 const dates = offset => {
   const value = new Date();
@@ -42,6 +46,11 @@ async function protocolServer() {
   const objects = new Map();
   let schedule;
   let outcome = "accepted";
+  function hashes(bytes) {
+    const crc = new CRC32C();
+    crc.update(bytes);
+    return { crc32c:crc.toString(), md5Hash:createHash("md5").update(bytes).digest("base64") };
+  }
   const server = createServer(async (request,response) => {
     try {
       const url = new URL(request.url,"http://127.0.0.1");
@@ -71,19 +80,22 @@ async function protocolServer() {
         const payload = await readRequest(request);
         const object = url.searchParams.get("name") ?? (/["]name["]\s*:\s*"([^"]+)"/.exec(payload.toString("utf8",0,2000))?.[1]);
         const start = payload.indexOf("%PDF-");
-        const end = payload.indexOf("%%EOF",start);
+        const boundary = /boundary="?([^";]+)"?/i.exec(request.headers["content-type"] ?? "")?.[1];
+        assert.ok(boundary,"Expected the SDK multipart boundary");
+        const end = payload.indexOf("\r\n--"+boundary,start);
         assert.equal(typeof object,"string");
         assert.ok(start >= 0 && end > start,"A real PDF must be uploaded");
-        const pdf = payload.subarray(start, end + (payload[end+5] === 10 ? 6 : 5));
+        const pdf = payload.subarray(start,end);
         if (objects.has(object)) return sendJson(response,412,{error:{code:412,message:"Precondition failed"}});
         objects.set(object,pdf);
-        return sendJson(response,200,{bucket:"open-balance-fixture",name:object,size:String(pdf.length),generation:"1"});
+        return sendJson(response,200,{bucket:"open-balance-fixture",name:object,size:String(pdf.length),generation:"1",...hashes(pdf)});
       }
       const objectMatch = /\/b\/open-balance-fixture\/o\/(.+)$/.exec(url.pathname);
       if (request.method === "GET" && objectMatch) {
         const data = objects.get(decodeURIComponent(objectMatch[1]));
         if (!data) return sendJson(response,404,{error:{code:404,message:"No object"}});
-        response.writeHead(200,{"content-type":"application/pdf","content-length":data.length});
+        const {crc32c,md5Hash} = hashes(data);
+        response.writeHead(200,{"content-type":"application/pdf","content-length":data.length,"x-goog-hash":"crc32c="+crc32c+",md5="+md5Hash});
         return response.end(data);
       }
       return sendJson(response,404,{message:"Unexpected provider operation: " + request.method + " " + url.pathname});
@@ -199,7 +211,8 @@ async function choose(page, name, option) {
 }
 
 async function audit(page, name, expectedView = true) {
-  if (!captures) return;
+  if (!captures || walkthrough) return;
+  const originalSize = page.viewportSize();
   const reports = [];
   for (const size of [{width:1440,height:900},{width:820,height:900},{width:375,height:812},{width:1280,height:600},{width:375,height:600}]) {
     await page.setViewportSize(size);
@@ -212,17 +225,18 @@ async function audit(page, name, expectedView = true) {
     reports.push({size,expectedView,overflow,axe:scan?.violations.map(item => ({id:item.id,impact:item.impact,nodes:item.nodes.map(node => node.target)}))});
     await page.screenshot({path:join(captures,name+"-"+size.width+"x"+size.height+".png"),fullPage:true});
   }
-  await page.setViewportSize({width:1440,height:900});
+  if (originalSize) await page.setViewportSize(originalSize);
   await writeFile(join(captures,name+".json"),JSON.stringify(reports,null,2)+"\n");
 }
 
-async function saveEmailCaptures(browser, messages, origin) {
+async function saveEmailCaptures(browser, messages, origin, issued, stressed) {
   if (!captures) return;
   const selected = [
     ["account-verification",findMail(messages,"Verify",ownerEmail)],
     ["password-reset",findMail(messages,"Reset",ownerEmail)],
     ["finance-invite",messages.find(data => data.Content.Simple.Subject.Data.includes(" in Open Balance") && data.Destination.ToAddresses[0]===financeEmail)],
-    ["issued-invoice",findMail(messages,"Invoice INV-",billingEmail)],
+    ["issued-invoice",issued],
+    ["issued-invoice-stress",stressed],
     ["overdue-reminder",findMail(messages,"Overdue invoice",billingEmail)],
   ];
   const shots = await browser.newPage();
@@ -283,14 +297,22 @@ export async function createProductFixture({ origin, containerUrl }) {
     const res = await fetch(origin+"/api/jobs/tick",{method:"POST",headers:{authorization:"Bearer "+token}});
     assert.equal(res.status,200);
   };
+  async function navigate(page, name) {
+    const navigation = page.getByRole("button",{name:"Open navigation",exact:true});
+    if (await navigation.isVisible()) await navigation.press("Enter");
+    await page.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name,exact:true}).press("Enter");
+  }
   const quiz = async (page, label, value) => {
     await page.getByLabel(label).fill(value);
   };
 
   async function verify({restart}) {
     if (captures) await mkdir(captures,{recursive:true});
-    const browser = await chromium.launch();
-    const dimensions = {width:1440,height:900};
+    const browser = await chromium.launch(walkthrough ? { slowMo:140 } : {});
+    const dimensions = phone ? {width:375,height:812} : {width:1440,height:900};
+    const started = Date.now();
+    const timeline = [];
+    const stage = name => timeline.push({ name, seconds: (Date.now()-started)/1000 });
     const options = {viewport:dimensions,...(captures?{recordVideo:{dir:join(captures,"video"),size:dimensions}}:{})};
     const ownerContext = await browser.newContext(options);
     const financeContext = await browser.newContext(options);
@@ -300,19 +322,22 @@ export async function createProductFixture({ origin, containerUrl }) {
     owner.on("pageerror",error => errors.push(error.message));
     finance.on("pageerror",error => errors.push(error.message));
     try {
+      stage("Owner opens Open Balance");
       await owner.goto(origin);
       await owner.getByRole("heading",{name:"Sign in to Open Balance"}).waitFor();
       await audit(owner,"01-entry");
       await register(owner,ownerEmail);
       await verifyAccount(owner,protocol.messages,origin,ownerEmail);
       await owner.getByRole("heading",{name:"Create a workspace"}).waitFor();
+      stage("Owner sets up a workspace");
       await audit(owner,"02-workspace-setup");
       await quiz(owner,"Workspace name",workspaceName);
       await quiz(owner,"Billing reply address",ownerEmail);
       await owner.getByRole("button",{name:"Create workspace",exact:true}).click();
       await owner.getByRole("heading",{name:"Open Balance workspace"}).waitFor();
       await audit(owner,"03-empty-invoices");
-      await owner.getByText("Workspace settings",{exact:true}).click();
+      await navigate(owner,"Workspace settings");
+      stage("Owner invites Finance and enables reminders");
       await quiz(owner,"Finance email address",financeEmail);
       await owner.getByRole("button",{name:"Send Finance invitation"}).click();
       await expect(owner.getByRole("status").filter({hasText:"Invitation · Accepted"})).toBeVisible();
@@ -324,10 +349,11 @@ export async function createProductFixture({ origin, containerUrl }) {
       await audit(owner,"04-workspace-settings");
       await owner.getByRole("button",{name:"Load fictional data"}).click();
       await owner.getByRole("button",{name:"Examples are loaded"}).waitFor();
-      await owner.getByText("Invoices",{exact:true}).first().click();
+      await navigate(owner,"Invoices");
       await expect(owner.getByText("Harbor Finch Analytics",{exact:true}).first()).toBeVisible();
       await audit(owner,"05-invoices");
 
+      stage("Finance opens the invitation in another browser");
       await finance.goto(invitation);
       await register(finance,financeEmail);
       await verifyAccount(finance,protocol.messages,origin,financeEmail);
@@ -344,7 +370,8 @@ export async function createProductFixture({ origin, containerUrl }) {
       assert.equal((await call(workspace+"/policy",financeToken,"PATCH",{days:[1],enabled:true})).status,403);
       assert.equal((await call("/accept-invite",financeToken,"POST",{token:new URLSearchParams(new URL(invitation).hash.slice(1)).get("invite")})).status,404);
 
-      await finance.getByText("New invoice",{exact:true}).click();
+      await navigate(finance,"New invoice");
+      stage("Finance creates the customer and itemized invoice");
       await finance.getByRole("button",{name:"Add customer"}).click();
       const customerDialog=finance.getByRole("dialog");
       await customerDialog.getByLabel("Customer name").fill(customerName);
@@ -369,7 +396,8 @@ export async function createProductFixture({ origin, containerUrl }) {
       const review=finance.getByRole("dialog",{name:"Review invoice delivery"});
       await expect(review.getByText(billingEmail,{exact:true})).toBeVisible();
       await audit(finance,"08-review-invoice");
-      await review.getByRole("button",{name:"Issue and email invoice"}).click();
+      stage("Finance issues the invoice and downloads the PDF");
+      await review.getByRole("button",{name:"Issue and email invoice"}).press("Enter");
       await finance.getByRole("button",{name:"Record external payment"}).waitFor({timeout:20_000});
       await finance.getByText("Overdue",{exact:true}).last().waitFor();
       const invoiceId=new URL(finance.url()).hash.split("/").at(-1);
@@ -394,16 +422,18 @@ export async function createProductFixture({ origin, containerUrl }) {
       assert.equal(replay.status,200);
       assert.equal((await replay.json()).invoice.number,sent.number);
       assert.equal(protocol.messages.filter(data=>data.Content.Simple.Subject.Data===simple.Subject.Data).length,1);
-      await expect.poll(async()=>{ await tick();return protocol.messages.filter(data=>data.Content.Simple.Subject.Data.startsWith("Overdue invoice")).length; },
+      await expect.poll(async()=>{ await Promise.all([tick(),tick()]);return protocol.messages.filter(data=>data.Content.Simple.Subject.Data.startsWith("Overdue invoice")).length; },
         {timeout:50_000,intervals:[1000,2000,3000]}).toBe(1);
       await Promise.all([tick(),tick()]);
       const reminder=findMail(protocol.messages,"Overdue invoice",billingEmail);
+      stage("The overdue reminder is accepted");
       assert.deepEqual(Buffer.from(reminder.Content.Simple.Attachments[0].RawContent,"base64"),original);
       await finance.getByRole("button",{name:"Activity",exact:true}).click();
       await expect(finance.getByText("Reminder accepted by email provider",{exact:true})).toBeVisible();
       await audit(finance,"09-reminder-activity");
 
-      await finance.getByRole("button",{name:"Record external payment"}).click();
+      stage("Finance records the external payment");
+      await finance.getByRole("button",{name:"Record external payment"}).press("Enter");
       const payment=finance.getByRole("dialog",{name:"Record external payment"});
       await payment.getByLabel("External payment reference").fill("=CONTROLLED-BANK-2026");
       await audit(finance,"10-record-payment");
@@ -423,17 +453,19 @@ export async function createProductFixture({ origin, containerUrl }) {
       assert.match(apiPaymentCsv,/"USD","5782.00","Bank transfer","'=CONTROLLED-BANK-2026"/);
       const apiInvoiceCsv=await call(workspace+"/export/invoices",financeToken).then(res=>res.text());
       assert.match(apiInvoiceCsv,/"USD","5782.00","Paid"/);
-      await finance.getByText("Reconciliation",{exact:true}).click();
+      stage("Finance downloads reconciliation CSV");
+      await navigate(finance,"Reconciliation");
       await audit(finance,"12-reconciliation");
       const csvEvent=finance.waitForEvent("download");
       await finance.getByRole("button",{name:"Download payments"}).click();
       assert.equal((await csvEvent).suggestedFilename(),"payments.csv");
 
       await restart();
-      await finance.goto(origin+"#invoices/"+invoiceId);
+      await finance.reload();
       await expect(finance.getByText("No further reminders will be sent.")).toBeVisible();
       assert.equal(await call(workspace+"/export/payments",financeToken).then(res=>res.text()),apiPaymentCsv);
       await audit(finance,"13-reopened");
+      stage("Settled invoice and payment survive reopening");
 
       const freshContext=await browser.newContext();
       const fresh=await freshContext.newPage();
@@ -444,11 +476,11 @@ export async function createProductFixture({ origin, containerUrl }) {
       await fresh.getByRole("status").filter({hasText:"a reset link has been requested"}).waitFor();
       const reset=actionUrl(findMail(protocol.messages,"Reset",ownerEmail),origin);
       await fresh.goto(reset);
-      await fresh.getByLabel("New password").fill(password+"-changed");
+      await fresh.getByLabel("New password",{exact:true}).fill(password+"-changed");
       await fresh.getByRole("button",{name:"Reset password",exact:true}).click();
       await fresh.getByRole("heading",{name:"Password changed"}).waitFor();
       await fresh.goto(reset);
-      await fresh.getByLabel("New password").fill(password+"-invalid");
+      await fresh.getByLabel("New password",{exact:true}).fill(password+"-invalid");
       await fresh.getByRole("button",{name:"Reset password",exact:true}).click();
       await expect(fresh.getByRole("alert")).toHaveText(/unavailable or expired/);
       const refreshedOwner=await native.tokenFor(ownerEmail,password+"-changed");
@@ -476,7 +508,9 @@ export async function createProductFixture({ origin, containerUrl }) {
       assert.equal(results[0].id,results[1].id);
       const uri=workspace+"/invoices/"+results[0].id;
       protocol.fail("rejected");
-      await call(uri+"/issue",refreshedOwner,"POST",{version:1,recipient:billingEmail});
+      const issueData={version:1,recipient:billingEmail};
+      const issuance=await Promise.all([call(uri+"/issue",refreshedOwner,"POST",issueData),call(uri+"/issue",financeToken,"POST",issueData)]);
+      assert.deepEqual(issuance.map(res=>res.status),[200,200]);
       const failed=(await call(uri,refreshedOwner).then(res=>res.json())).invoice;
       assert.equal(failed.delivery,"rejected");
       const recovered=(await call(uri+"/retry",refreshedOwner,"POST").then(res=>res.json())).invoice;
@@ -495,6 +529,18 @@ export async function createProductFixture({ origin, containerUrl }) {
       const lostMessages=protocol.messages.filter(mail=>mail.Content.Simple.Subject.Data.startsWith("Invoice INV-"+String(uncertain.number).padStart(5,"0")));
       assert.equal(lostMessages.length,1);
 
+      const stressCustomer=(await call(workspace+"/customers",refreshedOwner,"POST",{
+        name:longCustomer,billingEmail,billingAddress:"Tokyo, Japan",
+      }).then(res=>res.json())).id;
+      const stressInvoice=(await call(workspace+"/invoices",refreshedOwner,"POST",{
+        ...newDraft,customerId:stressCustomer,key:randomUUID(),
+      }).then(res=>res.json())).id;
+      const stress=(await call(workspace+"/invoices/"+stressInvoice+"/issue",refreshedOwner,"POST",issueData).then(res=>res.json())).invoice;
+      assert.equal(stress.delivery,"accepted");
+      const stressed=findMail(protocol.messages,"Invoice INV-"+String(stress.number).padStart(5,"0"),billingEmail);
+      assert.ok(stressed.Content.Simple.Body.Text.Data.includes(longCustomer));
+      assert.ok(stressed.Content.Simple.Body.Html.Data.includes("&lt;Finance &amp; Operations&gt;"));
+
       const blocked=(await call(workspace+"/customers",refreshedOwner,"POST",{name:"Reserved mail fixture",billingEmail:"unapproved@example.test",billingAddress:""}).then(res=>res.json())).id;
       const blockedDraft=(await call(workspace+"/invoices",refreshedOwner,"POST",{...newDraft,customerId:blocked,key:randomUUID()}).then(res=>res.json())).id;
       assert.equal((await call(workspace+"/invoices/"+blockedDraft+"/issue",refreshedOwner,"POST",{version:1,recipient:"unapproved@example.test"})).status,422);
@@ -504,7 +550,7 @@ export async function createProductFixture({ origin, containerUrl }) {
       assert.equal((await call(workspace+"/team/"+member.uid,refreshedOwner,"DELETE")).status,200);
       assert.equal((await call(invoiceUrl+"/pdf",financeToken)).status,404);
       assert.deepEqual(errors,[]);
-      await saveEmailCaptures(browser,protocol.messages,origin);
+      await saveEmailCaptures(browser,protocol.messages,origin,email,stressed);
     } catch (error) {
       if (captures) {
         await owner.screenshot({path:join(captures,"failed-owner.png"),fullPage:true}).catch(() => {});
@@ -515,7 +561,7 @@ export async function createProductFixture({ origin, containerUrl }) {
       await ownerContext.close();
       await financeContext.close();
       if (captures) {
-        const paths={owner:await owner.video()?.path(),finance:await finance.video()?.path()};
+        const paths={owner:await owner.video()?.path(),finance:await finance.video()?.path(),timeline};
         await writeFile(join(captures,"video-paths.json"),JSON.stringify(paths,null,2)+"\n");
       }
       await browser.close();

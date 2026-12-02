@@ -1,4 +1,7 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
+import { setTimeout as delay } from "node:timers/promises";
+import pg from "pg";
 import { randomBytes } from "node:crypto";
 import { createProductFixture } from "./product-smoke.mjs";
 import { freePort, waitReady } from "./test-server.mjs";
@@ -25,7 +28,25 @@ async function start() {
 }
 try {
   await start();
-  await fixture.verify({origin,restart:start});
+  await fixture.verify({origin,restart:async () => {
+    const postgres = process.env.OPEN_BALANCE_TEST_POSTGRES_CONTAINER;
+    await stop();
+    if (postgres) {
+      await promisify(execFile)("docker",["restart",postgres],{timeout:25_000});
+      for (let attempt=0;attempt<40;attempt++) {
+        const client=new pg.Client({connectionString:process.env.DATABASE_URL,connectionTimeoutMillis:500});
+        try {
+          await client.connect();
+          await client.query("select 1");
+          break;
+        } catch (error) {
+          if (attempt===39) throw error;
+          await delay(250);
+        } finally { await client.end(); }
+      }
+    }
+    await start();
+  }});
   console.log("Open Balance built-app product smoke passed.");
 } finally {
   await stop();

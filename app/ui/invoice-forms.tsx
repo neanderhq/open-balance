@@ -57,7 +57,7 @@ export function InvoiceForm({ customers, invoice, onCustomer, onSave, onCancel }
     <div className="grid gap-4 sm:grid-cols-2">
       <Labeled label="Customer" hint={selected ? "Billing contact: " + selected.billing_email : undefined} required>{(id, description) =>
         <Select value={customerId} onValueChange={setCustomerId}>
-          <SelectTrigger id={id} aria-describedby={description} className="min-h-11 w-full"><SelectValue placeholder="Select a customer" /></SelectTrigger>
+          <SelectTrigger id={id} title={selected?.name} aria-describedby={description} className="min-h-11 w-full"><SelectValue placeholder="Select a customer" /></SelectTrigger>
           <SelectContent>{customers.map(customer => <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>)}</SelectContent>
         </Select>}
       </Labeled>

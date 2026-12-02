@@ -1,0 +1,29 @@
+contract_version: 1
+id: open-balance
+title: Open Balance
+description: |
+  Prepare numbered B2B invoices, email itemized PDFs, and follow up on overdue accounts.
+
+  Record full payments you received outside the app and export invoice and payment records for your accounting system.
+category: Business & Productivity
+best_for: Finance and operations teams at digital companies
+features:
+  - Itemized invoice drafts and private PDFs
+  - Overdue email reminders
+  - External payment records and CSV reconciliation
+included:
+  - Finance workspace and email-bound invitations
+  - Managed Postgres migrations
+  - Fictional sample data
+thumbnail: template/thumbnail.png
+screenshots:
+  - template/screenshots/invoice-draft.png
+  - template/screenshots/collections-activity.png
+  - template/screenshots/paid-invoice.png
+commands:
+  install: [pnpm, install, --frozen-lockfile]
+  check: [pnpm, run, check]
+  test: [pnpm, run, test]
+  verify: [node, scripts/template-smoke.mjs]
+seed:
+  command: [pnpm, run, seed]

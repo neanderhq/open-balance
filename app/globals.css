@@ -171,3 +171,34 @@
     overflow-wrap: anywhere;
   }
 }
+
+/* Mobile hit areas for the finance shell's controls. */
+@media (max-width: 720px) {
+  .at-framework :is(.at-block-button, .at-framework__record-link, .at-framework__record-navigation > button,
+    .at-record-page__tabs > button, .at-workspace-rail button, .at-header button) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .at-framework .at-framework__record-navigation {
+    gap: 3px;
+  }
+  .at-framework .at-data-table .at-table tbody tr:not(.at-data-table__group) > td.at-data-table__select {
+    right: 9px;
+    top: 6px;
+    width: 44px;
+    min-height: 44px;
+    display: grid;
+    place-items: center;
+  }
+  .at-framework .at-data-table .at-table tbody tr:not(.at-data-table__group):has(> td.at-data-table__select) > td[data-primary=true] {
+    padding-right: 47px;
+  }
+  .at-framework .at-data-table .at-data-table__select button {
+    position: relative;
+  }
+  .at-framework .at-data-table .at-data-table__select button::after {
+    position: absolute;
+    content: "";
+    inset: -14px;
+  }
+}

@@ -14,11 +14,22 @@ const assetRoot = join(process.cwd(), "assets", "fonts");
 const fontPath = join(assetRoot, "noto-sans-latin-400-normal.woff");
 const latinExtPath = join(assetRoot, "noto-sans-latin-ext-400-normal.woff");
 const boldPath = join(assetRoot, "noto-sans-latin-700-normal.woff");
+const japanesePath = join(assetRoot, "noto-sans-jp-400-normal.woff");
+const arabicPath = join(assetRoot, "noto-sans-arabic-400-normal.woff");
 const width = 488;
-let fonts: Promise<[Buffer, Buffer, Buffer]> | undefined;
+let fonts: Promise<[Buffer, Buffer, Buffer, Buffer, Buffer]> | undefined;
+
+function customerFont(value: string, fallback: "noto" | "noto-bold" = "noto") {
+  if (/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(value)) return "noto-jp";
+  if (/\p{Script=Arabic}/u.test(value)) return "noto-arabic";
+  if (/[\u0100-\u024f]/u.test(value)) return "noto-ext";
+  return fallback;
+}
 
 export async function renderPdf(snapshot: Snapshot) {
-  const [regular, bold, latinExt] = await (fonts ??= Promise.all([readFile(fontPath), readFile(boldPath), readFile(latinExtPath)]));
+  const [regular, bold, latinExt, japanese, arabic] = await (fonts ??= Promise.all([
+    readFile(fontPath), readFile(boldPath), readFile(latinExtPath), readFile(japanesePath), readFile(arabicPath),
+  ]));
   const doc = new PDFDocument({ size: "LETTER", margin: 62, bufferPages: true,
     info: { Title: reference(snapshot.number), Author: "Open Balance" } });
   const chunks: Buffer[] = [];
@@ -27,12 +38,17 @@ export async function renderPdf(snapshot: Snapshot) {
     doc.once("end", () => resolve(Buffer.concat(chunks)));
     doc.once("error", reject);
   });
-  doc.registerFont("noto", regular).registerFont("noto-bold", bold).registerFont("noto-ext", latinExt);
+  doc.registerFont("noto", regular).registerFont("noto-bold", bold).registerFont("noto-ext", latinExt)
+    .registerFont("noto-jp", japanese).registerFont("noto-arabic", arabic);
   const text = (value: string, x = 62, y?: number, options: PDFKit.Mixins.TextOptions = {}) => {
     if (y === undefined) doc.text(value, x, doc.y, { width, ...options });
     else doc.text(value, x, y, { width, ...options });
   };
-  const detail = text;
+  const detail = (value: string, x = 62, y?: number, options: PDFKit.Mixins.TextOptions = {}, bold = false) => {
+    doc.font(customerFont(value, bold ? "noto-bold" : "noto"));
+    text(value, x, y, options);
+    doc.font("noto");
+  };
   doc.font("noto-bold").fontSize(28).fillColor("#182236");
   text("Invoice");
   doc.font("noto").fontSize(13);
@@ -41,14 +57,14 @@ export async function renderPdf(snapshot: Snapshot) {
   doc.font("noto").fontSize(10).fillColor("#33455e");
   text("ISSUED BY");
   doc.font("noto-bold").fontSize(14).fillColor("#182236");
-  detail(snapshot.seller);
+  detail(snapshot.seller, 62, undefined, {}, true);
   doc.font("noto").fontSize(10);
   text(snapshot.replyTo);
   doc.moveDown();
   doc.fillColor("#33455e");
   text("BILL TO");
   doc.font("noto-bold").fontSize(14).fillColor("#182236");
-  detail(snapshot.customer);
+  detail(snapshot.customer, 62, undefined, {}, true);
   doc.font("noto").fontSize(10);
   text(snapshot.recipient);
   if (snapshot.address) detail(snapshot.address);
@@ -68,7 +84,7 @@ export async function renderPdf(snapshot: Snapshot) {
   };
   tableHeading();
   for (const line of snapshot.lines) {
-    doc.font("noto").fontSize(10);
+    doc.font(customerFont(line.description)).fontSize(10);
     const height = Math.max(24, doc.heightOfString(line.description, { width: 224 }) + 10);
     if (doc.y + height > 718) {
       doc.addPage();

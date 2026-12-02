@@ -62,7 +62,7 @@ function InvoiceFacts({ invoice }: { invoice: Invoice }) {
     ["Issue date", dateLabel(invoice.issue_date)], ["Due date", dateLabel(invoice.due_date)],
     ["Total", money(invoice.total_minor,invoice.currency)],
   ];
-  return <div className="space-y-4">
+  return <div tabIndex={0} role="region" aria-label="Billing details" className="space-y-4 focus-visible:outline-2 focus-visible:outline-ring">
     <div className="flex flex-wrap items-center gap-2">
       <Badge variant="outline">{invoice.status}</Badge>
       {statusLabel(invoice) !== invoice.status && <Badge variant={invoice.delivery === "rejected" ? "destructive" : "secondary"}>{statusLabel(invoice)}</Badge>}
@@ -148,6 +148,17 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
     setLoadError("");
   },[path,user]);
   useEffect(() => { void Promise.resolve().then(refresh).catch(error => setLoadError(message(error))); },[refresh]);
+  const queued = data?.invoices.some(invoice => ["queued", "processing", "submitting"].includes(invoice.delivery ?? "")) ?? false;
+  useEffect(() => {
+    if (!queued) return;
+    const timer = window.setInterval(() => { void refresh().catch(() => {}); },5000);
+    return () => window.clearInterval(timer);
+  }, [queued,refresh]);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(""),2600);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
 
   function open(value: Exclude<Overlay,null>) {
     trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -247,7 +258,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
     <AttioFramework model={model} actions={collectionActions} />
     {(notice || status.error) && <div className="pointer-events-none fixed inset-x-4 bottom-4 z-40 mx-auto max-w-sm"><ErrorMessage>{status.error}</ErrorMessage><StatusMessage>{notice}</StatusMessage></div>}
     <Dialog open={!!overlay} onOpenChange={value => { if (!value) close(); }}>
-      <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto sm:max-w-2xl"
+      <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto max-sm:[&>[data-slot=dialog-close]]:size-11 max-sm:[&>[data-slot=dialog-close]]:grid max-sm:[&>[data-slot=dialog-close]]:place-items-center max-sm:[&>[data-slot=dialog-close]]:top-1 max-sm:[&>[data-slot=dialog-close]]:right-1 sm:max-w-2xl"
         onEscapeKeyDown={event => event.stopPropagation()}
         onCloseAutoFocus={event => { const target = trigger.current; if (target?.isConnected) { event.preventDefault(); target.focus(); } }}>
         <DialogHeader><DialogTitle>{overlayTitle}</DialogTitle>

@@ -143,16 +143,18 @@ function WorkspaceEntry({ user, invite, demo, onSignOut, onInviteDone }: {
 }) {
   const [workspaces, setWorkspaces] = useState<WorkspaceSummary[] | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [loadFailure, setLoadFailure] = useState("");
   const submission = useSubmission();
 
   const load = useCallback(async (forced?: string) => {
     const result = await request<{ workspaces: WorkspaceSummary[] }>("/workspaces", user);
     const remembered = forced || localStorage.getItem("open-balance:" + user.uid);
     setWorkspaces(result.workspaces);
+    setLoadFailure("");
     setSelected(result.workspaces.find(w => w.id === remembered)?.id ?? result.workspaces[0]?.id ?? null);
   }, [user]);
   useEffect(() => {
-    void Promise.resolve().then(() => load()).catch(() => setWorkspaces(null));
+    void Promise.resolve().then(() => load()).catch(error => setLoadFailure(message(error)));
   }, [load]);
   function select(id: string) {
     localStorage.setItem("open-balance:" + user.uid, id);
@@ -176,8 +178,8 @@ function WorkspaceEntry({ user, invite, demo, onSignOut, onInviteDone }: {
   if (workspaces && selected) return <BalanceWorkspace key={selected} id={selected} workspaces={workspaces} demo={demo} user={user}
     onSelect={select} onSignOut={onSignOut} onExit={async () => { localStorage.removeItem("open-balance:" + user.uid); await load(); }} />;
 
-  if (!workspaces) return <AccessFrame title="Your workspaces" description="Loading your membership.">
-    <ErrorMessage>{submission.error}</ErrorMessage>
+  if (!workspaces) return <AccessFrame title="Your workspaces" description={loadFailure ? "Membership could not load." : "Loading your membership."}>
+    <ErrorMessage>{submission.error || loadFailure}</ErrorMessage>
     <div className="entry-actions">
       <Button variant="outline" className="min-h-11" onClick={() => void submission.run(() => load())}>Retry loading</Button>
       <Button variant="ghost" className="min-h-11" onClick={() => void submission.run(onSignOut)}>Sign out</Button>
