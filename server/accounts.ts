@@ -45,10 +45,16 @@ export async function sendAccountEmail(kind: "verify" | "reset", input: { actor:
   if (!reservation) return { requested: true };
   let link;
   try {
-    link = kind === "verify" ? await nativeAuth().generateEmailVerificationLink(target)
-      : await nativeAuth().generatePasswordResetLink(target);
+    const auth = nativeAuth();
+    if (kind === "reset") {
+      await auth.getUserByEmail(target);
+      link = await auth.generatePasswordResetLink(target);
+    } else {
+      link = await auth.generateEmailVerificationLink(target);
+    }
   } catch (error) {
-    if (kind === "reset" && (error as { code?: string }).code === "auth/user-not-found") return { requested: true };
+    const code = (error as { code?: string }).code;
+    if (kind === "reset" && (code === "auth/user-not-found" || code === "auth/email-not-found")) return { requested: true };
     throw error;
   }
   const mode = kind === "verify" ? "verifyEmail" : "resetPassword";
