@@ -201,10 +201,11 @@
   }
   .at-framework .at-data-table .at-data-table__select button {
     position: relative;
+    translate: none;
   }
   .at-framework .at-data-table .at-data-table__select button::after {
     position: absolute;
     content: "";
-    inset: -14px;
+    inset: -15px;
   }
 }
