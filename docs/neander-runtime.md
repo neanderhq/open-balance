@@ -4,6 +4,8 @@ Open Balance uses Neander’s Compose v2 recipe for both the managed preview and
 
 In a qualification environment, set `OPEN_BALANCE_TEST_RECIPIENTS` to the comma-separated list of exact designated test addresses before sending. Set `OPEN_BALANCE_DEMO=1` to enable fictional sample data. Configure those app settings in the preview environment or in the published deployment’s environment settings. Leave them unset for an ordinary clean installation.
 
+The Compose recipe opts in to the optional server-only `NEANDER_AUTH_ACCOUNT_LINK_URL` from Identity Platform. Managed auth supplies it in preview and Publish when the binding is ready. Firebase sign-in uses the existing required auth bindings. Verification and reset requests return a generic unavailable response while the account-link binding is missing. Open Balance uses its preview or published Google workload identity to request codes, places them in its environment's account-action URLs, and sends the existing branded HTML and text through managed SES. User identity and code redemption stay with Identity Platform. Managed auth owns the binding and tenant settings. Verify real code redemption and email receipt separately in each managed environment.
+
 ## Scheduled reminders
 
 The application owns the reminder policy and pending work in PostgreSQL. EventBridge Scheduler invokes the provisioned function, which submits an authenticated POST to the application’s `/api/jobs/tick` endpoint. The function accepts a callback token in the schedule’s target input. The callback token and encryption key derive independently from the generated runtime secret. Keep that secret stable for a deployment with existing queued messages.
