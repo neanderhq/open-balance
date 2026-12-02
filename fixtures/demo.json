@@ -1,0 +1,19 @@
+{
+  "customers": [
+    { "name": "Harbor Finch Analytics", "email": "billing@harbor-finch.example.test", "address": "118 Juniper Lane\nPortland, OR 97205" },
+    { "name": "Pineglass Systems", "email": "finance@pineglass.example.test", "address": "42 Pebble Street\nBristol BS1 6HZ" },
+    { "name": "Orchid Relay Labs", "email": "accounts@orchid-relay.example.test", "address": "290 Thistle Avenue\nAustin, TX 78701" },
+    { "name": "Aster Foundry", "email": "billing@aster-foundry.example.test", "address": "78 Slate Avenue\nSeattle, WA 98101" },
+    { "name": "Clove Canyon Design", "email": "ops@clove-canyon.example.test", "address": "81 Lacquer Street\nDenver, CO 80202" }
+  ],
+  "invoices": [
+    { "customer": 0, "description": "Platform implementation", "units": 2, "unitPrice": "2450.75", "currency": "USD", "due": -15, "state": "Overdue" },
+    { "customer": 1, "description": "Annual support package", "units": 1, "unitPrice": "3800", "currency": "GBP", "due": -6, "state": "Overdue" },
+    { "customer": 2, "description": "Design systems consulting", "units": 4, "unitPrice": "900", "currency": "USD", "due": 9, "state": "Sent" },
+    { "customer": 3, "description": "Data warehouse audit", "units": 1, "unitPrice": "7200.00", "currency": "USD", "due": 22, "state": "Draft" },
+    { "customer": 4, "description": "Product onboarding workshops", "units": 4, "unitPrice": "625", "currency": "EUR", "due": -18, "state": "Paid" },
+    { "customer": 0, "description": "Operations training", "units": 3, "unitPrice": "850", "currency": "USD", "due": -1, "state": "Overdue" },
+    { "customer": 2, "description": "Accessibility review", "units": 2, "unitPrice": "1025.25", "currency": "USD", "due": 17, "state": "Sent" },
+    { "customer": 1, "description": "Infrastructure migration", "units": 1, "unitPrice": "9800.00", "currency": "GBP", "due": -25, "state": "Paid" }
+  ]
+}

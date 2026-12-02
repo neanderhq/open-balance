@@ -3,5 +3,5 @@ import nextVitals from 'eslint-config-next/core-web-vitals';
 import nextTypescript from 'eslint-config-next/typescript';
 export default defineConfig([
   ...nextVitals, ...nextTypescript,
-  globalIgnores(['.next/**', '.neander/blocks/**', 'playwright-report/**', 'test-results/**']),
+  globalIgnores(['.next/**', '.neander/blocks/**', 'playwright-report/**', 'test-results/**', 'src/neander-design-pack/attio/2.0.0/**']),
 ]);

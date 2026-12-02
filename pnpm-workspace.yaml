@@ -2,3 +2,4 @@
 dangerouslyAllowAllBuilds: true
 overrides:
   source-map-js: '1.2.2'
+  cross-spawn: '7.1.2'
