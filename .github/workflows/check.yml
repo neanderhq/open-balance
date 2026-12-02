@@ -33,12 +33,26 @@ jobs:
       - uses: pnpm/action-setup@v6
       - run: pnpm install --frozen-lockfile
       - run: pnpm verify
-      - run: pnpm audit --prod --audit-level high
+      - run: pnpm audit --audit-level high
   production:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
-      NEANDER_TEMPLATE_IMAGE: neander-app-starter:ci
+      NEANDER_TEMPLATE_IMAGE: open-balance:ci
+      NEANDER_TEMPLATE_TEST_DATABASE_URL: postgresql://test:test@127.0.0.1:5432/open_balance
+      OPEN_BALANCE_RUNTIME_SECRET: open-balance-disposable-ci-fixture-only
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: open_balance
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready --health-interval 4s
+          --health-timeout 3s --health-retries 15
     steps:
       - uses: actions/checkout@v6
         with:
@@ -52,9 +66,14 @@ jobs:
       - run: docker build -f .neander/Dockerfile -t "$NEANDER_TEMPLATE_IMAGE" .
       - run: python3 scripts/test_entrypoint.py
       - run: pnpm test:production
+      - run: npm install --global firebase-tools@15.19.0
+      - run: pnpm migrate && pnpm seed
+        env:
+          DATABASE_URL: postgresql://test:test@127.0.0.1:5432/open_balance
+      - run: pnpm test:template
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: boilerplate-browser-evidence
+          name: open-balance-browser-evidence
           path: test-results/
           retention-days: 7

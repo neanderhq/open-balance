@@ -1,0 +1,224 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+
+/* Include copied primitives when this stylesheet lives in app/ or src/. */
+@source "./components";
+@source "../components";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+  --font-sans: var(--font-body);
+  --font-heading: var(--font-heading-family);
+  --color-brand-accent: var(--brand-accent);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-active: var(--primary-active);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+}
+
+@layer base {
+  * { @apply border-border outline-ring; }
+  body {
+    @apply bg-background text-foreground;
+    margin: 0;
+    font-family: var(--font-body);
+    font-size: var(--body-size);
+    line-height: var(--body-leading);
+    -webkit-font-smoothing: antialiased;
+  }
+  h1, h2, h3, h4 { font-family: var(--font-heading-family); font-weight: 600; letter-spacing: -0.025em; }
+  h1 { font-size: clamp(1.875rem, 4vw, 2.5rem); line-height: 1.15; }
+  h2 { font-size: 1.5rem; line-height: 1.25; }
+  h3 { font-size: 1.125rem; line-height: 1.4; }
+  button:not(:disabled), [role="button"]:not([aria-disabled="true"]) { cursor: pointer; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
+  }
+}
+
+:root {
+  --font-body: "Inter", system-ui, sans-serif;
+  --font-heading-family: var(--font-body);
+  --body-size: .875rem;
+  --body-leading: 1.55;
+  --radius: .625rem;
+  --background: oklch(1 0 0);
+  --foreground: oklch(.145 0 0);
+  --card: var(--background);
+  --card-foreground: var(--foreground);
+  --popover: var(--background);
+  --popover-foreground: var(--foreground);
+  --primary: oklch(.205 0 0);
+  --primary-foreground: oklch(.985 0 0);
+  --secondary: oklch(.97 0 0);
+  --secondary-foreground: var(--primary);
+  --muted: var(--secondary);
+  --muted-foreground: oklch(.439 0 0);
+  --accent: var(--secondary);
+  --accent-foreground: var(--primary);
+  --border: oklch(.922 0 0);
+  --input: oklch(.556 0 0);
+  --ring: var(--input);
+  --destructive: oklch(.51 .205 27.325);
+  --destructive-foreground: var(--background);
+  --success: #157f3c;
+  --success-foreground: #fff;
+  --warning: #b25209;
+  --warning-foreground: #fff;
+  --brand-accent: var(--primary);
+  --primary-hover: color-mix(in oklab, var(--primary) 90%, transparent);
+  --primary-active: color-mix(in oklab, var(--primary) 80%, transparent);
+  --sidebar: oklch(.985 0 0);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-foreground);
+  --sidebar-accent: var(--secondary);
+  --sidebar-accent-foreground: var(--primary);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--ring);
+  --chart-1: oklch(.87 0 0);
+  --chart-2: oklch(.556 0 0);
+  --chart-3: oklch(.439 0 0);
+  --chart-4: oklch(.371 0 0);
+  --chart-5: oklch(.269 0 0);
+}
+.dark {
+  --background: oklch(.145 0 0);
+  --foreground: oklch(.985 0 0);
+  --card: oklch(.205 0 0);
+  --popover: var(--card);
+  --primary: oklch(.922 0 0);
+  --primary-foreground: var(--card);
+  --secondary: oklch(.269 0 0);
+  --secondary-foreground: var(--foreground);
+  --muted-foreground: oklch(.708 0 0);
+  --accent-foreground: var(--foreground);
+  --border: oklch(1 0 0 / 10%);
+  --destructive: oklch(.704 .191 22.216);
+  --sidebar: var(--card);
+  --sidebar-accent-foreground: var(--foreground);
+}
+@layer components {
+  .entry-layout {
+    @apply grid min-h-svh gap-8 px-5 py-6 sm:px-12 sm:py-10;
+    grid-template-rows: auto 1fr auto;
+  }
+  .entry-identity {
+    @apply flex items-center gap-3 text-base font-semibold;
+  }
+  .entry-mark {
+    @apply grid size-10 place-items-center rounded-xl bg-primary text-primary-foreground;
+  }
+  .entry-content {
+    @apply mx-auto flex w-full max-w-[26rem] flex-col justify-center gap-6;
+  }
+  .entry-content h1 {
+    @apply text-3xl font-semibold tracking-tight;
+  }
+  .entry-actions {
+    @apply flex flex-wrap items-center gap-2;
+  }
+  .entry-alternate {
+    @apply flex flex-wrap items-center gap-1 border-t pt-2 text-sm text-muted-foreground;
+  }
+  .entry-footer {
+    @apply text-xs text-muted-foreground;
+  }
+  .finance-value {
+    @apply text-sm font-semibold tabular-nums;
+  }
+  .finance-subtext {
+    @apply text-sm text-muted-foreground;
+    overflow-wrap: anywhere;
+  }
+}
+
+.at-framework :is(.at-record-page__metadata, .at-framework__record-navigation > button):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* Mobile hit areas for the finance shell's controls. */
+@media (max-width: 720px) {
+  .at-framework :is(.at-block-button, .at-framework__record-link, .at-framework__record-navigation > button,
+    .at-record-page__tabs > button, .at-workspace-rail button, .at-header button, .at-block-select__trigger,
+    .at-collection-toolbar [role=combobox], .at-framework__filter-panel .at-block-input) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  .at-framework .at-workspace__scrim {
+    height: 100dvh;
+    width: 100%;
+  }
+  .at-framework .at-framework__record-navigation {
+    gap: 3px;
+  }
+  .at-framework .at-data-table .at-table tbody tr:not(.at-data-table__group) > td.at-data-table__select {
+    right: 9px;
+    top: 6px;
+    width: 44px;
+    min-height: 44px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    place-items: center;
+  }
+  .at-framework .at-data-table .at-table tbody tr:not(.at-data-table__group):has(> td.at-data-table__select) > td[data-primary=true] {
+    padding-right: 47px;
+  }
+  .at-framework .at-data-table .at-data-table__select button {
+    position: relative;
+    translate: none;
+  }
+  .at-framework .at-data-table .at-data-table__select button::after {
+    position: absolute;
+    content: "";
+    inset: -15px;
+  }
+}
+
+/* Select and menu contents mount outside the finance shell. */
+@media (max-width: 720px) {
+  [data-slot="select-content"] [role="option"],
+  [data-slot="dropdown-menu-content"] [role="menuitem"] {
+    min-height: 44px;
+  }
+}

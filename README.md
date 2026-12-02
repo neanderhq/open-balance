@@ -1,74 +1,23 @@
-# Neander App Starter
+# Open Balance
 
-Private GitHub template for new Neander projects.
-The starting source is a minimal Next.js/React/TypeScript shell and health route.
+Open Balance is a finance workspace for digital companies that invoice business customers and reconcile payments in an existing accounting system. Finance can prepare itemized drafts, issue numbered PDF invoices by email, see what is overdue, follow up automatically, record full payments received elsewhere and reconcile invoices and payments with CSV exports.
 
-## Development
+The self-service Owner creates the workspace and invites Finance to a verified mailbox. Owners manage billing identity, membership and reminder policy. Finance manages customers and invoices, records payments and exports data. Customers receive email and PDF attachments. The app does not receive or move funds.
 
-Use Node **24.22.3** and pnpm **11.18.0** (`mise.toml`).
+## Develop on a disposable environment
 
-```sh
-pnpm install --frozen-lockfile
-pnpm dev
-```
+Use Node 24.22.3 and pnpm 11.18.0. Run `pnpm install --frozen-lockfile`, `pnpm verify` and `pnpm audit --audit-level high`.
 
-Open http://localhost:3000. Application source is in `app/`; the display name is in
-`project.json`. No credentials or external services are needed for the shell.
-Put real local environment values in ignored `.env.local`.
+The Neander preview and Publish recipe is [documented here](docs/neander-runtime.md). It uses the declared managed PostgreSQL, auth, email, private storage and scheduling bindings. Run `pnpm migrate` and `pnpm seed` against a disposable local PostgreSQL database for product tests. Install Firebase CLI 15.19.0 and Playwright Chromium, build with `pnpm build`, then run `pnpm test:product`. That exercise uses a real built app with isolated local PostgreSQL, the Firebase Auth Emulator and controlled native-protocol endpoints for SES, Google Cloud Storage and Scheduler. Hosted acceptance exercises real managed service bindings separately.
 
-## Checks
+For qualification, set the deployment’s exact designated test recipient addresses before opening the app. Enable the optional fictional data loader only in a demonstration environment. An empty real workspace starts without sample records or an active reminder schedule.
 
-```sh
-pnpm verify
-pnpm audit --prod --audit-level high
-pnpm exec playwright install chromium
-docker build -f .neander/Dockerfile -t neander-app-starter:ci .
-python3 scripts/test_entrypoint.py
-pnpm test:production
-```
+## Operating behavior
 
-CI runs `policy`, `app` and `production` on pull requests and main pushes. These
-cover types, lint, the health contract, repository policy, production build,
-container entrypoint and browser smoke tests. See [coverage](docs/testing.md).
-Add tests for application behavior as it is implemented.
+- Drafts stay editable until issue. Issuing freezes the numbered invoice, seller, billing recipient and item amounts. A retry of the same operation keeps its number and PDF.
+- Send acceptance means the email provider accepted the submission. The activity view distinguishes queued work, confirmed failure and unknown outcomes. Retry is available after a definitive rejection. A lost acknowledgement is held for review.
+- Reminder settings use whole UTC days overdue. Each issued and unpaid invoice can receive one message per configured offset. The application skips an accumulation of older missed offsets. A recorded full payment stops queued and future reminders.
+- The downloadable PDF is private to current workspace members. The emailed PDF is an attachment sent to the recorded billing contact. Customers do not need accounts.
+- Invoice and payment CSVs use the same reference and exact currency amounts. Payment records document external settlement and do not initiate it.
 
-## Deployment and contributions
-
-`.neander/compose.yaml` and `.neander/Dockerfile` define normal Neander Publish.
-Work in feature branches and submit PRs; `main` requires passing CI and resolved
-review conversations. Independent, code-owner and last-push approvals are not
-required. Neander's current Publish flow can push to `main`, so verify it works
-from a verified main revision without bypassing branch protection.
-
-This repository remains private. Public release is a maintainer action after
-acceptance; see [release procedure](docs/acceptance.md).
-
-## Layout
-
-- `app/`: framework shell and `/api/health`.
-- `.github/`: CI, CODEOWNERS and PR checklist.
-- `.neander/`: deployment recipe, Dockerfile and entrypoint.
-- `scripts/`, `tests/`: verification and repository setup tools.
-- `docs/`: technical setup, verification and source provenance.
-
-Third-party packages retain their licenses. No open-source license is supplied
-for this private repository; review licensing before public release. Source
-provenance is recorded in [starter-provenance.json](docs/starter-provenance.json).
-
-## Create a private project
-
-From this starter checkout, a maintainer with GitHub access and a configured Git
-identity runs:
-
-```sh
-python3 scripts/repository.py create \
-  --repo neanderhq/your-project \
-  --title 'Your Project'
-```
-
-The tool creates a private repository, initializes its name/provenance and applies
-required CI and branch settings with zero required approvals. CODEOWNERS contains
-no owner rules, so new clone PRs do not automatically request anyone's review.
-Setup rejects active CODEOWNERS rules. The tool does not invite collaborators.
-Verify green CI and the intended account's Neander repository access before handoff. See
-[technical kickoff](docs/kickoff.md). The reusable starter itself stays private.
+This private repository keeps corrections on feature branches with required CI and protected main.

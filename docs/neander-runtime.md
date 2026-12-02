@@ -1,0 +1,24 @@
+# Open Balance on Neander
+
+Open Balance uses Neander’s Compose v2 recipe for both the managed preview and normal Publish. The `web` service receives Neon PostgreSQL, Identity Platform, a private GCS bucket, SES and EventBridge Scheduler bindings. It also receives the application origin, a generated runtime secret and the provisioned ARN of `reminder-tick`. The platform applies the checked-in Drizzle journal with its `nextjs-drizzle` migration profile.
+
+In a qualification environment, set `OPEN_BALANCE_TEST_RECIPIENTS` to the comma-separated list of exact designated test addresses before sending. Set `OPEN_BALANCE_DEMO=1` to enable fictional sample data. Configure those app settings in the preview environment or in the published deployment’s environment settings. Leave them unset for an ordinary clean installation.
+
+## Scheduled reminders
+
+The application owns the reminder policy and pending work in PostgreSQL. EventBridge Scheduler invokes the provisioned function, which submits an authenticated POST to the application’s `/api/jobs/tick` endpoint. The function accepts a callback token in the schedule’s target input. The callback token and encryption key derive independently from the generated runtime secret. Keep that secret stable for a deployment with existing queued messages.
+
+Validate unattended execution after a normal Publish at the bound HTTPS origin. Desktop previews bind to localhost. Cloud preview URLs require a separate viewer grant. Use controlled recipients in both environments and record preview checks separately from scheduled execution after Publish.
+
+## Template verification
+
+Use the shared Neander template verifier from backend commit `ecbc9a66e92f53e465482161ff3635ad2ced45b2` with the repository’s pinned Node and pnpm and a disposable PostgreSQL database.
+
+```sh
+neander-template check "$APP" --json
+NEANDER_TEMPLATE_TEST_DATABASE_URL="$DISPOSABLE_PG_URL" neander-template verify "$APP" --json
+```
+
+The runtime uses the starter’s pinned Node 24.22.3 on Alpine with available security updates and no npm executable. The process remains unprivileged and the original secret bundle entrypoint remains in use.
+
+The verifier builds the declared container, applies the same migration helper as Publish, runs the fictional seed, then starts the built image and exercises it with controlled provider fixtures. The app restart uses the same database and environment bundle. Real provider delivery and hosted scheduling require separate acceptance. For a local development database, use `pnpm migrate` with `DATABASE_URL` configured.
