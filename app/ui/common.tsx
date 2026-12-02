@@ -32,7 +32,7 @@ export function Labeled({ label, hint, required, children }: {
   return <Field className="min-w-0">
     <FieldLabel htmlFor={id}>{label}{required && <span aria-hidden="true">*</span>}</FieldLabel>
     {children(id, details)}
-    {hint && <FieldDescription id={details}>{hint}</FieldDescription>}
+    {hint && <FieldDescription id={details} className="[overflow-wrap:anywhere]">{hint}</FieldDescription>}
   </Field>;
 }
 

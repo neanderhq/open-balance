@@ -172,6 +172,11 @@
   }
 }
 
+.at-framework .at-record-page__metadata:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
 /* Mobile hit areas for the finance shell's controls. */
 @media (max-width: 720px) {
   .at-framework :is(.at-block-button, .at-framework__record-link, .at-framework__record-navigation > button,

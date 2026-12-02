@@ -22,6 +22,12 @@ export function useWorkspaceAccessibility(shell: RefObject<HTMLDivElement | null
     function sync() {
       const nextCollection = workspace!.querySelector<HTMLElement>(".at-framework__object-collection");
       const nextDetail = workspace!.querySelector<HTMLElement>(".at-framework__record-drawer.is-open");
+      const billingDetails = nextDetail?.querySelector<HTMLElement>(".at-record-page__metadata");
+      if (billingDetails) {
+        billingDetails.tabIndex = 0;
+        billingDetails.setAttribute("role", "region");
+        billingDetails.setAttribute("aria-label", "Customer billing details");
+      }
       if (nextCollection && nextDetail && !detailOpen) {
         const active = document.activeElement;
         recordTrigger = active instanceof HTMLElement && nextCollection.contains(active) ? active : null;
@@ -43,11 +49,13 @@ export function useWorkspaceAccessibility(shell: RefObject<HTMLDivElement | null
       rail!.inert = phone.matches && !next;
       if (next) {
         rail!.setAttribute("role", "dialog");
+        rail!.setAttribute("aria-label", "Navigation");
         rail!.setAttribute("aria-modal", "true");
         rail!.tabIndex = -1;
         workspace!.querySelector<HTMLElement>(".at-workspace__scrim")?.setAttribute("tabindex", "-1");
       } else {
         rail!.removeAttribute("role");
+        rail!.removeAttribute("aria-label");
         rail!.removeAttribute("aria-modal");
         rail!.removeAttribute("tabindex");
       }

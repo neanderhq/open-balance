@@ -20,7 +20,7 @@ export const deliveryLabel: Record<DeliveryState, string> = {
 export function ExportPanel({ path, user }: { path: string; user: User }) {
   const status = useSubmission();
   return <AttioStack gap={4}>
-    <ErrorMessage>{status.error}</ErrorMessage>
+    <ErrorMessage focusOnError>{status.error}</ErrorMessage>
     <StatusMessage>{status.notice}</StatusMessage>
     <AttioCard><div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
       <div>
@@ -65,7 +65,7 @@ function BillingSettings({ path, workspace, user, refresh }: { path: string; wor
         status.setNotice("Billing identity saved.");
       });
     }}>
-      <ErrorMessage>{status.error}</ErrorMessage><StatusMessage>{status.notice}</StatusMessage>
+      <ErrorMessage focusOnError>{status.error}</ErrorMessage><StatusMessage>{status.notice}</StatusMessage>
       <div className="grid gap-4 sm:grid-cols-2">
         <Labeled label="Workspace name" required>{id => <Input id={id} name="name" className="min-h-11" required maxLength={100} defaultValue={workspace.name} />}</Labeled>
         <Labeled label="Billing reply address" required>{id => <Input id={id} name="billingEmail" type="email" required maxLength={254} className="min-h-11" defaultValue={workspace.billing_email} />}</Labeled>
@@ -87,7 +87,7 @@ function ReminderSettings({ path, workspace, user, refresh }: { path: string; wo
       await refresh();
       status.setNotice(enabled ? "Reminder schedule saved." : "Reminders are paused.");
     })}>
-      <ErrorMessage>{status.error}</ErrorMessage><StatusMessage>{status.notice}</StatusMessage>
+      <ErrorMessage focusOnError>{status.error}</ErrorMessage><StatusMessage>{status.notice}</StatusMessage>
       <Labeled label="Enable overdue reminders">{id => <div className="flex min-h-11 items-center">
         <Switch id={id} checked={enabled} onCheckedChange={setEnabled} className="relative after:absolute after:-inset-[13px]" />
       </div>}</Labeled>
@@ -126,7 +126,7 @@ function TeamSettings({ path, user }: { path: string; user: User }) {
           await load();
         });
       }}>
-        <ErrorMessage>{status.error || loadError}</ErrorMessage><StatusMessage>{status.notice}</StatusMessage>
+        <ErrorMessage focusOnError>{status.error}</ErrorMessage><ErrorMessage>{loadError}</ErrorMessage><StatusMessage>{status.notice}</StatusMessage>
         <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-end">
           <div className="w-full max-w-sm"><Labeled label="Finance email address" required>{id => <Input id={id} name="email" type="email" maxLength={254} required className="min-h-11" />}</Labeled></div>
           <SubmitButton pending={status.pending} pendingLabel="Sending…">Send Finance invitation</SubmitButton>
@@ -158,7 +158,7 @@ function DemoSettings({ path, user, workspace, refresh }: { path: string; user: 
   const status = useSubmission();
   return <AttioSection title="Fictional examples" description="Load example customers and invoices in four statuses. Examples cannot send email.">
     <AttioCard><div className="space-y-3">
-      <ErrorMessage>{status.error}</ErrorMessage>
+      <ErrorMessage focusOnError>{status.error}</ErrorMessage>
       <Button variant="outline" disabled={workspace.demo_loaded || status.pending} className="min-h-11" onClick={() => void status.run(async () => {
         await request(path + "/demo", user, "POST");
         await refresh();

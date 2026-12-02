@@ -108,7 +108,7 @@ export function CustomerForm({ customer, save, cancel }: { customer?: Customer; 
     const values = Object.fromEntries(new FormData(event.currentTarget));
     status.submit(event, () => save(values));
   }}>
-    <ErrorMessage>{status.error}</ErrorMessage>
+    <ErrorMessage focusOnError>{status.error}</ErrorMessage>
     <Labeled label="Customer name" required>{id => <Input id={id} name="name" className="min-h-11" required maxLength={120} defaultValue={customer?.name} />}</Labeled>
     <Labeled label="Billing email address" required>{id => <Input id={id} name="billingEmail" type="email" className="min-h-11" required maxLength={254} defaultValue={customer?.billing_email} />}</Labeled>
     <Labeled label="Billing address">{id => <Textarea id={id} name="billingAddress" maxLength={400} defaultValue={customer?.billing_address} />}</Labeled>
@@ -123,7 +123,7 @@ export function PaymentForm({ invoice, save, cancel }: { invoice: Invoice; save:
     const values = Object.fromEntries(new FormData(event.currentTarget));
     status.submit(event, () => save({ ...values, method }));
   }}>
-    <ErrorMessage>{status.error}</ErrorMessage>
+    <ErrorMessage focusOnError>{status.error}</ErrorMessage>
     <p className="finance-value">{reference(invoice.number)} · {money(invoice.total_minor, invoice.currency)}</p>
     <Labeled label="Payment date" required>{id => <Input id={id} name="paidOn" type="date" className="min-h-11" defaultValue={isoDate(new Date())} min={invoice.issue_date} max={isoDate(new Date())} required />}</Labeled>
     <Labeled label="Payment method" required>{id => <Select value={method} onValueChange={setMethod}>
@@ -138,7 +138,7 @@ export function PaymentForm({ invoice, save, cancel }: { invoice: Invoice; save:
 export function IssueForm({ invoice, save, cancel }: { invoice: Invoice; save: () => Promise<void>; cancel: () => void }) {
   const status = useSubmission();
   return <form className="space-y-4" onSubmit={event => status.submit(event, save)}>
-    <ErrorMessage>{status.error}</ErrorMessage>
+    <ErrorMessage focusOnError>{status.error}</ErrorMessage>
     <dl className="grid grid-cols-[5rem_minmax(0,1fr)] gap-2 text-sm">
       <dt>Customer</dt><dd className="font-medium [overflow-wrap:anywhere]">{invoice.customer}</dd>
       <dt>Recipient</dt><dd className="font-medium [overflow-wrap:anywhere]">{invoice.recipient}</dd>
