@@ -53,7 +53,6 @@ export function InvoiceForm({ customers, invoice, onCustomer, onSave, onCancel }
     await onSave({ customerId, currency, issueDate, dueDate, notes, lines: lines.map(({ description, quantity, unitPrice }) => ({ description, quantity, unitPrice })),
       ...(invoice ? { version: invoice.version } : { key: key ?? crypto.randomUUID() }) });
   })}>
-    <ErrorMessage>{state.error}</ErrorMessage>
     <div className="grid gap-4 sm:grid-cols-2">
       <Labeled label="Customer" hint={selected ? "Billing contact: " + selected.billing_email : undefined} required>{(id, description) =>
         <Select value={customerId} onValueChange={setCustomerId}>
@@ -95,6 +94,7 @@ export function InvoiceForm({ customers, invoice, onCustomer, onSave, onCancel }
       </div>
     </fieldset>
     <Labeled label="Notes">{id => <Textarea id={id} maxLength={600} value={notes} onChange={e => setNotes(e.target.value)} />}</Labeled>
+    <ErrorMessage focusOnError>{state.error}</ErrorMessage>
     <div className="flex flex-wrap gap-2">
       <SubmitButton pending={state.pending}>{invoice ? "Save changes" : "Save draft"}</SubmitButton>
       {onCancel && <Button type="button" className="min-h-11" variant="outline" onClick={onCancel}>Cancel</Button>}

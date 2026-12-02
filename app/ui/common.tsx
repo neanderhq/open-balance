@@ -1,14 +1,20 @@
 "use client";
 
-import { useId, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Field, FieldDescription, FieldLabel } from "@/components/ui/field";
 import { Button } from "@/components/ui/button";
 import { CircleAlert, ReceiptText } from "lucide-react";
 
-export function ErrorMessage({ children }: { children?: string }) {
+export function ErrorMessage({ children, focusOnError = false }: { children?: string; focusOnError?: boolean }) {
+  const alert = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (children && focusOnError) alert.current?.focus();
+  }, [children, focusOnError]);
   if (!children) return null;
-  return <Alert role="alert" variant="destructive"><CircleAlert aria-hidden="true" /><AlertDescription>{children}</AlertDescription></Alert>;
+  return <Alert ref={alert} role="alert" variant="destructive" tabIndex={focusOnError ? -1 : undefined}>
+    <CircleAlert aria-hidden="true" /><AlertDescription>{children}</AlertDescription>
+  </Alert>;
 }
 
 export function StatusMessage({ children }: { children?: string }) {
