@@ -164,6 +164,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
   }, [notice]);
 
   function open(value: Exclude<Overlay,null>) {
+    setNotice("");
     trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setOverlay(value);
   }
@@ -258,7 +259,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
 
   return <>
     <h1 className="sr-only">Open Balance workspace</h1>
-    <div ref={shell}><AttioFramework model={model} actions={collectionActions} /></div>
+    <div ref={shell} onSubmitCapture={() => setNotice("")}><AttioFramework model={model} actions={collectionActions} /></div>
     {(notice || status.error) && <div className="pointer-events-none fixed inset-x-4 bottom-4 z-40 mx-auto max-w-sm"><ErrorMessage>{status.error}</ErrorMessage><StatusMessage>{notice}</StatusMessage></div>}
     <Dialog open={!!overlay} onOpenChange={value => { if (!value) close(); }}>
       <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto max-sm:[&>[data-slot=dialog-close]]:size-11 max-sm:[&>[data-slot=dialog-close]]:grid max-sm:[&>[data-slot=dialog-close]]:place-items-center max-sm:[&>[data-slot=dialog-close]]:top-1 max-sm:[&>[data-slot=dialog-close]]:right-1 sm:max-w-2xl"

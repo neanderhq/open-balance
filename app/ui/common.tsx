@@ -9,7 +9,10 @@ import { CircleAlert, ReceiptText } from "lucide-react";
 export function ErrorMessage({ children, focusOnError = false }: { children?: string; focusOnError?: boolean }) {
   const alert = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (children && focusOnError) alert.current?.focus();
+    if (children && focusOnError && alert.current) {
+      alert.current.focus({ preventScroll: true });
+      alert.current.scrollIntoView({ block: "center" });
+    }
   }, [children, focusOnError]);
   if (!children) return null;
   return <Alert ref={alert} role="alert" variant="destructive" tabIndex={focusOnError ? -1 : undefined}>
