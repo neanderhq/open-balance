@@ -2,7 +2,7 @@
 
 Open Balance uses Neander’s Compose v2 recipe for both the managed preview and normal Publish. The `web` service receives Neon PostgreSQL, Identity Platform, a private GCS bucket, SES and EventBridge Scheduler bindings. It also receives the application origin, a generated runtime secret and the provisioned ARN of `reminder-tick`. The platform applies the checked-in Drizzle journal with its `nextjs-drizzle` migration profile.
 
-Neander Staging checks `/api/ready` during normal Publish. The endpoint returns HTTP 200 once the app can read the required database schema and its current migration is recorded. It uses a bounded read-only query and returns 503 while the database or schema is unavailable. The separate `/api/health` endpoint reports process liveness.
+Normal Staging Publish checks `/api/ready` as a declared capability probe and checks `/` as the UI root probe. The readiness endpoint returns HTTP 200 once the app can read the required database schema and its current migration is recorded. It uses a bounded read-only query and returns 503 while the database or schema is unavailable. The separate `/api/health` endpoint reports process liveness.
 
 In a qualification environment, set `OPEN_BALANCE_TEST_RECIPIENTS` to the comma-separated list of exact designated test addresses before sending. Set `OPEN_BALANCE_DEMO=1` to enable fictional sample data. Configure those app settings in the preview environment or in the published deployment’s environment settings. Leave them unset for an ordinary clean installation.
 
