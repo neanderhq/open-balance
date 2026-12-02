@@ -98,7 +98,7 @@
   --border: oklch(.922 0 0);
   --input: oklch(.556 0 0);
   --ring: var(--input);
-  --destructive: oklch(.577 .245 27.325);
+  --destructive: oklch(.51 .205 27.325);
   --destructive-foreground: var(--background);
   --success: #157f3c;
   --success-foreground: #fff;
@@ -180,9 +180,6 @@
     min-height: 44px;
     min-width: 44px;
   }
-  [data-slot=select-item], [data-slot=dropdown-menu-item] {
-    min-height: 44px;
-  }
   .at-framework .at-workspace__scrim {
     height: 100dvh;
     width: 100%;
@@ -210,5 +207,13 @@
     position: absolute;
     content: "";
     inset: -15px;
+  }
+}
+
+/* Select and menu contents mount outside the finance shell. */
+@media (max-width: 720px) {
+  [data-slot="select-content"] [role="option"],
+  [data-slot="dropdown-menu-content"] [role="menuitem"] {
+    min-height: 44px;
   }
 }

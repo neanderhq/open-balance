@@ -6,11 +6,12 @@ import { useEffect, type RefObject } from "react";
 export function useWorkspaceAccessibility(shell: RefObject<HTMLDivElement | null>, ready: boolean) {
   useEffect(() => {
     if (!ready) return;
-    const workspace = shell.current?.querySelector(".at-workspace");
+    const framework = shell.current;
+    const workspace = framework?.querySelector(".at-workspace");
     const rail = workspace?.querySelector<HTMLElement>(".at-workspace__navigation");
     const main = workspace?.querySelector<HTMLElement>(".at-workspace__main");
     const opener = workspace?.querySelector<HTMLButtonElement>(".at-workspace__menu-button");
-    if (!workspace || !rail || !main || !opener) return;
+    if (!framework || !workspace || !rail || !main || !opener) return;
 
     const phone = window.matchMedia("(max-width: 720px)");
     let open = false;
@@ -84,11 +85,18 @@ export function useWorkspaceAccessibility(shell: RefObject<HTMLDivElement | null
 
     const observer = new MutationObserver(sync);
     observer.observe(workspace, { subtree: true, childList: true, attributes: true, attributeFilter: ["class"] });
+    // Radix portals place aria-hidden on this sibling while the menu owns focus.
+    const modalObserver = new MutationObserver(() => {
+      framework.inert = framework.getAttribute("data-aria-hidden") === "true";
+    });
+    modalObserver.observe(framework, { attributes: true, attributeFilter: ["data-aria-hidden"] });
     phone.addEventListener("change", sync);
     rail.addEventListener("keydown", keyboard);
     sync();
     return () => {
       observer.disconnect();
+      modalObserver.disconnect();
+      framework.inert = false;
       phone.removeEventListener("change", sync);
       rail.removeEventListener("keydown", keyboard);
       rail.inert = false;

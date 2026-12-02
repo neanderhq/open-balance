@@ -115,13 +115,18 @@ export function Entry() {
     });
   }, [ready]);
   useEffect(() => {
-    const fromLink = new URLSearchParams(window.location.hash.slice(1)).get("invite");
-    if (fromLink && /^[A-Za-z0-9_-]{43}$/.test(fromLink)) {
-      sessionStorage.setItem("open-balance-invitation", fromLink);
-      window.history.replaceState(null, "", "/");
+    function readInvitation() {
+      const fromLink = new URLSearchParams(window.location.hash.slice(1)).get("invite");
+      if (fromLink && /^[A-Za-z0-9_-]{43}$/.test(fromLink)) {
+        sessionStorage.setItem("open-balance-invitation", fromLink);
+        window.history.replaceState(null, "", "/");
+      }
+      const code = sessionStorage.getItem("open-balance-invitation");
+      if (code) setInvite(code);
     }
-    const code = sessionStorage.getItem("open-balance-invitation");
-    if (code) void Promise.resolve().then(() => setInvite(code));
+    void Promise.resolve().then(readInvitation);
+    window.addEventListener("hashchange", readInvitation);
+    return () => window.removeEventListener("hashchange", readInvitation);
   }, []);
 
   if (!ready || user === undefined) return <AccessFrame title="Open Balance" description={error ? "Workspace sign-in needs managed identity." : "Loading your secure workspace."}>

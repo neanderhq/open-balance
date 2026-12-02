@@ -388,6 +388,12 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       const outsider=await native.tokenFor(outsiderEmail);
       const inviteToken=new URLSearchParams(new URL(invitation).hash.slice(1)).get("invite");
       assert.equal((await call("/accept-invite",outsider,"POST",{token:inviteToken})).status,404);
+      await outsidePage.goto(invitation);
+      await outsidePage.getByRole("heading",{name:"Join the finance team"}).waitFor();
+      await outsidePage.getByRole("button",{name:"Accept Finance invitation"}).click();
+      await expect(outsidePage.getByRole("alert").filter({hasText:/invitation/i})).toBeVisible();
+      await outsidePage.getByRole("button",{name:"Continue without invitation"}).click();
+      await outsidePage.getByRole("heading",{name:"Create a workspace"}).waitFor();
 
       stage("Finance opens the invitation in another browser");
       await finance.goto(invitation);
