@@ -180,6 +180,10 @@
     min-height: 44px;
     min-width: 44px;
   }
+  .at-framework .at-workspace__scrim {
+    height: 100dvh;
+    width: 100%;
+  }
   .at-framework .at-framework__record-navigation {
     gap: 3px;
   }
