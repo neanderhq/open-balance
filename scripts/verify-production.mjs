@@ -12,6 +12,10 @@ try {
   execFileSync('docker',['run','--detach','--name',name,'--publish',`127.0.0.1:${port}:8080`,image],{stdio:'pipe'});
   await waitReady(origin);
   const response=await fetch(origin+'/api/health');assert.deepEqual(await response.json(),{status:'ok'});
+  const readiness=await fetch(origin+'/api/ready');
+  assert.equal(readiness.status,503);
+  assert.match(readiness.headers.get('cache-control'),/no-store/);
+  assert.deepEqual(await readiness.json(),{status:'unavailable'});
   assert.equal((await fetch(origin+'/api/missing')).status,404);
   browser=await chromium.launch({headless:true});const page=await browser.newPage();const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
