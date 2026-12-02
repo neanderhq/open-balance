@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer as httpServer } from "node:http";
@@ -7,6 +7,7 @@ import { createServer as httpsServer } from "node:https";
 import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 
 const run = promisify(execFile);
@@ -16,6 +17,13 @@ const iamPath = "/v1/projects/-/serviceAccounts/" + account + ":generateIdToken"
 const metadataPath = "/computeMetadata/v1/instance/service-accounts/default/identity";
 const actionPath = "/cloud/auth/account-link";
 const moduleUrl = new URL("../server/account-links.ts", import.meta.url).href;
+const invoke =
+  "import { managedAccountCode } from " + JSON.stringify(moduleUrl) + "; " +
+  "async function attempt(purpose, email) { " +
+  "const started = performance.now(); " +
+  "try { const value = await managedAccountCode(purpose,email); " +
+  "return {value,elapsed:performance.now()-started}; } " +
+  "catch(error) { return {error:error.message,elapsed:performance.now()-started}; } }";
 
 function send(response, status, data) {
   response.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -46,6 +54,7 @@ export async function accountLinkFixture(context) {
   const errors = [];
   let endpoint;
   let fault = "";
+  let resumeCredential;
   let outcome = { status: "issued", code: "fixture-account-code" };
   let responseStatus = 200;
 
@@ -105,8 +114,14 @@ export async function accountLinkFixture(context) {
       assert.equal(exchange.get("audience"), provider);
       assert.equal(exchange.get("subject_token"), "fixture.neander.assertion");
       assert.equal(exchange.get("requested_token_type"), "urn:ietf:params:oauth:token-type:access_token");
-      if (fault === "sts-stall") return;
-      return send(response, 200, { access_token: "fixture-federated", token_type: "Bearer", expires_in: 600 });
+      function reply() {
+        return send(response, 200, { access_token: "fixture-federated", token_type: "Bearer", expires_in: 600 });
+      }
+      if (fault === "sts-stall") {
+        resumeCredential = reply;
+        return;
+      }
+      return reply();
     }
     if (request.headers.host === "iamcredentials.googleapis.com" && request.url === iamPath) {
       const requested = JSON.parse(await body(request));
@@ -166,9 +181,15 @@ export async function accountLinkFixture(context) {
     assert.equal(url.searchParams.get("audience"), endpoint);
     assert.equal(url.searchParams.get("format"), "full");
     events.push("metadata");
-    if (fault === "metadata-stall") return;
-    response.writeHead(fault === "metadata-denied" ? 403 : 200, { "metadata-flavor": "Google" });
-    response.end(fault === "metadata-denied" ? "private metadata failure" : token());
+    function reply() {
+      response.writeHead(fault === "metadata-denied" ? 403 : 200, { "metadata-flavor": "Google" });
+      response.end(fault === "metadata-denied" ? "private metadata failure" : token());
+    }
+    if (fault === "metadata-stall") {
+      resumeCredential = reply;
+      return;
+    }
+    reply();
   });
   const metadataPort = await listen(metadata);
 
@@ -193,15 +214,10 @@ export async function accountLinkFixture(context) {
     };
   }
   async function request(mode, purpose = "verify", email = "owner@example.test", count = 1) {
-    const source = "import { managedAccountCode } from " + JSON.stringify(moduleUrl) + "; " +
+    const source = invoke +
       "const [purpose,email,count] = process.argv.slice(1); " +
-      "async function attempt() { " +
-      "const started = performance.now(); " +
-      "try { const value = await managedAccountCode(purpose,email); " +
-      "return {value,elapsed:performance.now()-started}; } " +
-      "catch(error) { return {error:error.message,elapsed:performance.now()-started}; } } " +
-      "const results = await Promise.all(Array.from({length:Number(count)},attempt)); " +
-      "if (results.length>1) results.push(await attempt()); " +
+      "const results = await Promise.all(Array.from({length:Number(count)},()=>attempt(purpose,email))); " +
+      "if (results.length>1) results.push(await attempt(purpose,email)); " +
       "process.stdout.write(JSON.stringify(results.length===1?results[0]:results),()=>process.exit(0));";
     const result = await run(process.execPath, ["--input-type=module", "--eval", source, purpose, email, String(count)], {
       env: environment(mode), timeout: 18_000,
@@ -209,10 +225,46 @@ export async function accountLinkFixture(context) {
     assert.deepEqual(errors, []);
     return JSON.parse(result.stdout);
   }
+  function persistentClient(mode) {
+    const source = invoke +
+      "import { createInterface } from 'node:readline'; " +
+      "for await(const line of createInterface({input:process.stdin})) {" +
+      "const {purpose,email}=JSON.parse(line); console.log(JSON.stringify(await attempt(purpose,email))); }";
+    const child = spawn(process.execPath, ["--input-type=module", "--eval", source], {
+      env: environment(mode), stdio: ["pipe", "pipe", "pipe"],
+    });
+    child.stderr.resume();
+    const lines = createInterface({ input: child.stdout });
+    const output = lines[Symbol.asyncIterator]();
+    context.after(async () => {
+      lines.close();
+      if (child.exitCode === null && child.signalCode === null) {
+        const exited = once(child, "exit");
+        child.kill("SIGTERM");
+        await exited;
+      }
+    });
+    return {
+      async request(purpose, email) {
+        child.stdin.write(JSON.stringify({ purpose, email }) + "\n");
+        const line = await output.next();
+        assert.equal(line.done, false, "The fixture app process exited before answering");
+        assert.deepEqual(errors, []);
+        return JSON.parse(line.value);
+      },
+    };
+  }
 
   return {
-    events, request, environment,
+    events, request, environment, persistentClient,
     fail: value => { fault = value; events.length = 0; },
+    recover() {
+      assert.equal(typeof resumeCredential, "function", "Expected a held native credential response");
+      const reply = resumeCredential;
+      resumeCredential = undefined;
+      fault = "";
+      reply();
+    },
     respond: (value, status = 200) => { outcome = value; responseStatus = status; },
   };
 }

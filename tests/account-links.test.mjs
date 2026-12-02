@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { accountLinkFixture } from "./account-links-fixture.mjs";
 
 const unavailable = "Managed account link generation is unavailable";
@@ -89,4 +90,33 @@ test("stalled Google credential requests return a bounded unavailable result", {
       assert.deepEqual(fixture.events, ["metadata"]);
     }),
   ]);
+});
+
+test("credential recovery works in the same process after a deadline", { concurrency: true, timeout: 22_000 }, async context => {
+  await Promise.all([
+    ["preview", "sts-stall", ["sts"], ["sts", "iam"], "verify"],
+    ["published", "metadata-stall", ["metadata"], ["metadata"], "reset"],
+  ].map(([mode, fault, stalled, recovered, purpose]) => context.test(mode, async subtest => {
+    const fixture = await accountLinkFixture(subtest);
+    fixture.fail(fault);
+    const app = fixture.persistentClient(mode);
+    const expired = await app.request("reset", "stalled@example.test");
+    assert.equal(expired.error, unavailable);
+    assert.ok(expired.elapsed < 13_500);
+    assert.deepEqual(fixture.events, stalled);
+    fixture.recover();
+
+    const until = performance.now() + 2_000;
+    let next;
+    do {
+      next = await app.request(purpose, "recovered@example.test");
+      if (!next.error) break;
+      assert.equal(next.error, unavailable);
+      await delay(25);
+    } while (performance.now() < until);
+    assert.equal(next.value, "fixture-account-code");
+    assert.deepEqual(fixture.events, [
+      ...recovered, { action: { purpose, email: "recovered@example.test" } },
+    ]);
+  })));
 });
