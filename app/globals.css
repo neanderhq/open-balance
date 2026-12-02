@@ -188,6 +188,7 @@
     width: 44px;
     min-height: 44px;
     display: grid;
+    grid-template-columns: minmax(0, 1fr);
     place-items: center;
   }
   .at-framework .at-data-table .at-table tbody tr:not(.at-data-table__group):has(> td.at-data-table__select) > td[data-primary=true] {

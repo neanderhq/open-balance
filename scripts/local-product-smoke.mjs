@@ -9,7 +9,7 @@ import { freePort, waitReady } from "./test-server.mjs";
 if (!process.env.DATABASE_URL) throw new Error("Set DATABASE_URL to an isolated migrated database with the fictional seed catalog.");
 const port=await freePort();
 const origin="http://127.0.0.1:"+port;
-const fixture=await createProductFixture({origin,containerUrl:value=>value});
+const fixture=await createProductFixture({origin,containerUrl:value=>value,databaseUrl:process.env.DATABASE_URL});
 const secret=randomBytes(32).toString("hex");
 let child;
 async function stop() {

@@ -9,6 +9,7 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import pg from "pg";
 import { freePort } from "./test-server.mjs";
 
 const password = "fictional-acceptance-1";
@@ -266,7 +267,7 @@ async function saveEmailCaptures(browser, messages, origin, issued, stressed) {
   await shots.close();
 }
 
-export async function createProductFixture({ origin, containerUrl }) {
+export async function createProductFixture({ origin, containerUrl, databaseUrl }) {
   const native = await firebaseFixture();
   let protocol;
   try {
@@ -352,6 +353,21 @@ export async function createProductFixture({ origin, containerUrl }) {
       await navigate(owner,"Invoices");
       await expect(owner.getByText("Harbor Finch Analytics",{exact:true}).first()).toBeVisible();
       await audit(owner,"05-invoices");
+      await owner.getByRole("button",{name:"Filter",exact:true}).press("Enter");
+      await choose(owner,"Filter field","Status");
+      await owner.getByRole("searchbox",{name:"Filter value"}).or(owner.getByRole("textbox",{name:"Filter value"})).fill("Overdue");
+      await expect(owner.getByText("Overdue",{exact:true}).first()).toBeVisible();
+      await expect(owner.getByText("Paid",{exact:true})).toHaveCount(0);
+      await owner.getByRole("button",{name:"Clear",exact:true}).press("Enter");
+
+      const outsideContext=await browser.newContext();
+      const outsidePage=await outsideContext.newPage();
+      await outsidePage.goto(origin);
+      await register(outsidePage,outsiderEmail);
+      await verifyAccount(outsidePage,protocol.messages,origin,outsiderEmail);
+      const outsider=await native.tokenFor(outsiderEmail);
+      const inviteToken=new URLSearchParams(new URL(invitation).hash.slice(1)).get("invite");
+      assert.equal((await call("/accept-invite",outsider,"POST",{token:inviteToken})).status,404);
 
       stage("Finance opens the invitation in another browser");
       await finance.goto(invitation);
@@ -476,39 +492,63 @@ export async function createProductFixture({ origin, containerUrl }) {
       await fresh.getByRole("status").filter({hasText:"a reset link has been requested"}).waitFor();
       const reset=actionUrl(findMail(protocol.messages,"Reset",ownerEmail),origin);
       await fresh.goto(reset);
-      await fresh.getByLabel("New password",{exact:true}).fill(password+"-changed");
+      await fresh.getByLabel(/^New password/).fill(password+"-changed");
       await fresh.getByRole("button",{name:"Reset password",exact:true}).click();
       await fresh.getByRole("heading",{name:"Password changed"}).waitFor();
       await fresh.goto(reset);
-      await fresh.getByLabel("New password",{exact:true}).fill(password+"-invalid");
+      await fresh.getByLabel(/^New password/).fill(password+"-invalid");
       await fresh.getByRole("button",{name:"Reset password",exact:true}).click();
       await expect(fresh.getByRole("alert")).toHaveText(/unavailable or expired/);
       const refreshedOwner=await native.tokenFor(ownerEmail,password+"-changed");
 
-      await fresh.goto(origin);
-      await register(fresh,outsiderEmail);
-      await verifyAccount(fresh,protocol.messages,origin,outsiderEmail);
-      await fresh.getByLabel("Workspace name").fill("Juniper Ledger Studio");
-      await fresh.getByRole("button",{name:"Create workspace",exact:true}).click();
-      await fresh.getByRole("heading",{name:"Open Balance workspace"}).waitFor();
-      const outsider=await native.tokenFor(outsiderEmail);
+      await freshContext.close();
+      await outsidePage.getByLabel("Workspace name").fill("Juniper Ledger Studio");
+      await outsidePage.getByRole("button",{name:"Create workspace",exact:true}).click();
+      await outsidePage.getByRole("heading",{name:"Open Balance workspace"}).waitFor();
       assert.equal((await call(invoiceUrl,outsider)).status,404);
       assert.equal((await call(invoiceUrl+"/pdf",outsider)).status,404);
       assert.equal((await call(workspace+"/export/payments",outsider)).status,404);
-      await freshContext.close();
+      await outsideContext.close();
+
+      const inviteOutside = await call(workspace+"/team",refreshedOwner,"POST",{email:outsiderEmail});
+      assert.equal(inviteOutside.status,200);
+      const expiring = actionUrl(findMail(protocol.messages,"Join ",outsiderEmail),origin);
+      if (databaseUrl) {
+        const fixtureDb=new pg.Client({connectionString:databaseUrl});
+        await fixtureDb.connect();
+        try { await fixtureDb.query("update invites set expires_at=now()-interval '1 second' where workspace_id=$1 and email=$2",
+          [membership.workspaces[0].id,outsiderEmail]); }
+        finally { await fixtureDb.end(); }
+        assert.equal((await call("/accept-invite",outsider,"POST",{
+          token:new URLSearchParams(new URL(expiring).hash.slice(1)).get("invite"),
+        })).status,404);
+      }
+      const earlier = protocol.messages.length;
+      const missingEmail = await call("/reset",null,"POST",{email:billingEmail});
+      assert.deepEqual(await missingEmail.json(),{requested:true});
+      assert.equal(protocol.messages.length,earlier);
 
       const list=await call(workspace,refreshedOwner).then(res=>res.json());
       const customer=list.customers.find(row=>row.name===customerName);
       const newDraft={key:randomUUID(),customerId:customer.id,issueDate:dates(0),dueDate:dates(10),currency:"KWD",
         lines:[{description:"Regional review",unitPrice:"4.125",quantity:"2"}],notes:"Exact three-decimal fixture"};
+      const badPrice={...newDraft,key:randomUUID(),currency:"USD"};
+      assert.equal((await call(workspace+"/invoices",financeToken,"POST",badPrice)).status,400);
+      const badDate={...newDraft,key:randomUUID(),dueDate:dates(-1)};
+      assert.equal((await call(workspace+"/invoices",financeToken,"POST",badDate)).status,400);
       const creates=await Promise.all([call(workspace+"/invoices",refreshedOwner,"POST",newDraft),
         call(workspace+"/invoices",financeToken,"POST",newDraft)]);
       assert.deepEqual(creates.map(res=>res.status),[200,200]);
       const results=await Promise.all(creates.map(res=>res.json()));
       assert.equal(results[0].id,results[1].id);
       const uri=workspace+"/invoices/"+results[0].id;
+      assert.equal((await call(uri,financeToken,"PATCH",{...newDraft,version:1,notes:"Edited amount and memo"})).status,200);
+      assert.equal((await call(uri,financeToken,"PATCH",{...newDraft,version:1,notes:"Stale update"})).status,409);
+      const edited=(await call(uri,financeToken).then(res=>res.json())).invoice;
+      assert.equal(edited.notes,"Edited amount and memo");
+      assert.equal(edited.total_minor,"8250");
       protocol.fail("rejected");
-      const issueData={version:1,recipient:billingEmail};
+      const issueData={version:edited.version,recipient:billingEmail};
       const issuance=await Promise.all([call(uri+"/issue",refreshedOwner,"POST",issueData),call(uri+"/issue",financeToken,"POST",issueData)]);
       assert.deepEqual(issuance.map(res=>res.status),[200,200]);
       const failed=(await call(uri,refreshedOwner).then(res=>res.json())).invoice;
@@ -535,7 +575,7 @@ export async function createProductFixture({ origin, containerUrl }) {
       const stressInvoice=(await call(workspace+"/invoices",refreshedOwner,"POST",{
         ...newDraft,customerId:stressCustomer,key:randomUUID(),
       }).then(res=>res.json())).id;
-      const stress=(await call(workspace+"/invoices/"+stressInvoice+"/issue",refreshedOwner,"POST",issueData).then(res=>res.json())).invoice;
+      const stress=(await call(workspace+"/invoices/"+stressInvoice+"/issue",refreshedOwner,"POST",{...issueData,version:1}).then(res=>res.json())).invoice;
       assert.equal(stress.delivery,"accepted");
       const stressed=findMail(protocol.messages,"Invoice INV-"+String(stress.number).padStart(5,"0"),billingEmail);
       assert.ok(stressed.Content.Simple.Body.Text.Data.includes(longCustomer));
