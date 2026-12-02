@@ -71,7 +71,7 @@ export function InvoiceForm({ customers, invoice, onCustomer, onSave, onCancel }
     <fieldset className="rounded-lg border p-3 sm:p-4">
       <legend className="px-1 font-semibold">Line items</legend>
       <div className="space-y-4">
-        {lines.map((line,index) => <div key={line.id} className="grid min-w-0 grid-cols-2 gap-3 border-b pb-4 last:border-b-0 last:pb-0 sm:grid-cols-[minmax(8rem,1fr)_5rem_8rem_2.75rem]">
+        {lines.map((line,index) => <div key={line.id} className="grid min-w-0 grid-cols-2 gap-3 border-b pb-4 last:border-b-0 last:pb-0 sm:grid-cols-[minmax(8rem,1fr)_6rem_8rem_2.75rem]">
           <div className="col-span-2 sm:col-span-1">
             <Labeled label={"Description " + (index + 1)} required>{id => <Input id={id} required className="min-h-11" maxLength={200} value={line.description}
               onChange={e => edit(line.id, { description: e.target.value })} />}</Labeled>
