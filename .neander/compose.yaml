@@ -36,7 +36,7 @@ x-neander:
       provider: Neon
     - service: web
       name: NEANDER_AUTH_ACCOUNT_LINK_URL
-      required: true
+      required: false
       source: provisioned
       provider: IdentityPlatform
     - service: web
