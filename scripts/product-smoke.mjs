@@ -226,7 +226,10 @@ async function audit(page, name, expectedView = true) {
     reports.push({size,expectedView,overflow,axe:scan?.violations.map(item => ({id:item.id,impact:item.impact,nodes:item.nodes.map(node => node.target)}))});
     await page.screenshot({path:join(captures,name+"-"+size.width+"x"+size.height+".png"),fullPage:true});
   }
-  if (originalSize) await page.setViewportSize(originalSize);
+  if (originalSize) {
+    await page.setViewportSize(originalSize);
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  }
   await writeFile(join(captures,name+".json"),JSON.stringify(reports,null,2)+"\n");
 }
 
@@ -311,7 +314,14 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       await navigation.press("Enter");
       await expect(rail).toBeFocused();
     }
-    await page.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name,exact:true}).press("Enter");
+    const target = page.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name,exact:true});
+    if (phone) {
+      await target.focus();
+      await expect(target).toBeFocused();
+      await page.keyboard.press("Enter");
+    } else {
+      await target.click();
+    }
   }
   const quiz = async (page, label, value) => {
     await page.getByLabel(label).fill(value);

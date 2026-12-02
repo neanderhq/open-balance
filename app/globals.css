@@ -180,6 +180,9 @@
     min-height: 44px;
     min-width: 44px;
   }
+  [data-slot=select-item], [data-slot=dropdown-menu-item] {
+    min-height: 44px;
+  }
   .at-framework .at-workspace__scrim {
     height: 100dvh;
     width: 100%;

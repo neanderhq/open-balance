@@ -19,4 +19,6 @@ neander-template check "$APP" --json
 NEANDER_TEMPLATE_TEST_DATABASE_URL="$DISPOSABLE_PG_URL" neander-template verify "$APP" --json
 ```
 
+The runtime uses the starter’s pinned Node 24.22.3 on Alpine with available security updates and no npm executable. The process remains unprivileged and the original secret bundle entrypoint remains in use.
+
 The verifier builds the declared container, applies the same migration helper as Publish, runs the fictional seed, then starts the built image and exercises it with controlled provider fixtures. The app restart uses the same database and environment bundle. Real provider delivery and hosted scheduling require separate acceptance. For a local development database, use `pnpm migrate` with `DATABASE_URL` configured.
