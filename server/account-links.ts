@@ -18,8 +18,25 @@ const result = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("issued"), code: z.string().regex(/^[!-~]{1,2048}$/) }),
   z.strictObject({ status: z.literal("no_action") }),
 ]);
-const transporterOptions = { timeout: 10_000 };
+const transporterOptions = { timeout: 10_000, retryConfig: { retry: 0 } };
 let transport: Promise<{ endpoint: URL; client: IdTokenClient }> | undefined;
+let pendingAuthorization: Promise<Headers> | undefined;
+
+function workloadHeaders(client: IdTokenClient) {
+  if (pendingAuthorization) return pendingAuthorization;
+
+  // The SDK has no deadline that spans the STS exchange and attached metadata.
+  // Share the lookup until it settles so a stalled transport cannot fan out.
+  const response = Promise.withResolvers<Headers>();
+  pendingAuthorization = response.promise;
+  const deadline = setTimeout(() => response.reject(new Error("Workload identity timed out")), 12_000);
+  deadline.unref();
+  void client.getRequestHeaders().then(response.resolve, response.reject).finally(() => {
+    clearTimeout(deadline);
+    pendingAuthorization = undefined;
+  });
+  return response.promise;
+}
 
 async function createClient(audience: string, localFixture: boolean) {
   if (process.env.K_SERVICE || localFixture) {
@@ -66,7 +83,7 @@ export async function managedAccountCode(purpose: "verify" | "reset", email: str
       throw error;
     });
     const { endpoint, client } = await transport;
-    const authorization = (await client.getRequestHeaders()).get("authorization");
+    const authorization = (await workloadHeaders(client)).get("authorization");
     if (!authorization) throw new Error("Workload identity is unavailable");
     const response = await fetch(endpoint, {
       method: "POST",

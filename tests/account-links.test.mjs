@@ -1,73 +1,92 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
-import { Compute, ExternalAccountClient, Impersonated } from "google-auth-library";
+import { accountLinkFixture } from "./account-links-fixture.mjs";
 
-test("preview uses the assigned workload and sends only the recipient and purpose", async context => {
-  const directory = await mkdtemp(join(tmpdir(), "open-balance-workload-test-"));
-  const path = join(directory, "preview.json");
-  const endpoint = "https://managed.example.test/cloud/auth/account-link";
-  const account = "preview-fixture@project-fixture.iam.gserviceaccount.com";
-  const env = { ...process.env };
-  context.after(async () => {
-    delete process.env.NEANDER_AUTH_ACCOUNT_LINK_URL;
-    delete process.env.GOOGLE_APPLICATION_CREDENTIALS;
-    Object.assign(process.env, env);
-    await rm(directory, { recursive: true, force: true });
-  });
-  delete process.env.K_SERVICE;
-  process.env.GOOGLE_APPLICATION_CREDENTIALS = path;
-  process.env.NEANDER_AUTH_ACCOUNT_LINK_URL = endpoint;
-  await writeFile(path, JSON.stringify({
-    type: "external_account",
-    audience: "//iam.googleapis.com/projects/123/locations/global/workloadIdentityPools/preview/providers/fixture",
-    subject_token_type: "urn:ietf:params:oauth:token-type:jwt",
-    token_url: "https://sts.googleapis.com/v1/token",
-    service_account_impersonation_url: "https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/" + account + ":generateAccessToken",
-    service_account_impersonation: { token_lifetime_seconds: 600 },
-    credential_source: { executable: { command: "/fixture/never-executed", timeout_millis: 30_000 } },
-  }));
-  const federated = context.mock.method(ExternalAccountClient, "fromJSON", descriptor => {
-    assert.equal(descriptor.service_account_impersonation_url, undefined);
-    assert.equal(descriptor.service_account_impersonation, undefined);
-    assert.equal(descriptor.credential_source.executable.command, "/fixture/never-executed");
-    return new Compute();
-  });
-  const payload = Buffer.from(JSON.stringify({ aud: endpoint, exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url");
-  const token = "fixture." + payload + ".signature";
-  const mint = context.mock.method(Impersonated.prototype, "fetchIdToken", function (audience) {
-    assert.equal(audience, endpoint);
-    assert.equal(this.targetPrincipal, account);
-    return token;
-  });
-  let next = Response.json({ status: "issued", code: "fixture-code" });
-  const request = context.mock.method(globalThis, "fetch", async (url, options) => {
-    assert.equal(url.href, endpoint);
-    assert.equal(options.method, "POST");
-    assert.equal(options.headers.authorization, "Bearer " + token);
-    assert.equal(options.redirect, "error");
-    assert.equal(options.cache, "no-store");
-    return next;
-  });
-  const { managedAccountCode } = await import("../server/account-links.ts");
-  assert.equal(await managedAccountCode("verify", "owner@example.test"), "fixture-code");
-  assert.deepEqual(JSON.parse(request.mock.calls[0].arguments[1].body), { purpose: "verify", email: "owner@example.test" });
+const unavailable = "Managed account link generation is unavailable";
 
-  next = Response.json({ status: "no_action" });
-  assert.equal(await managedAccountCode("reset", "missing@example.test"), null);
-  assert.deepEqual(JSON.parse(request.mock.calls[1].arguments[1].body), { purpose: "reset", email: "missing@example.test" });
+test("the real preview SDK exchanges its executable assertion and requests the scoped ID token", async context => {
+  const fixture = await accountLinkFixture(context);
+  assert.equal((await fixture.request("preview")).value, "fixture-account-code");
+  assert.deepEqual(fixture.events, [
+    "sts", "iam", { action: { purpose: "verify", email: "owner@example.test" } },
+  ]);
 
-  next = Response.json({ status: "issued", code: "hostile\nprovider-value" });
-  await assert.rejects(managedAccountCode("reset", "owner@example.test"), {
-    message: "Managed account link generation is unavailable",
-  });
-  next = Response.json({ error: "private example payload" }, { status: 503 });
-  await assert.rejects(managedAccountCode("verify", "owner@example.test"), {
-    message: "Managed account link generation is unavailable",
-  });
-  assert.equal(federated.mock.callCount(), 1);
-  assert.equal(mint.mock.callCount(), 1);
-  assert.equal(request.mock.callCount(), 4);
+  fixture.fail("");
+  fixture.respond({ status: "no_action" });
+  assert.equal((await fixture.request("preview", "reset", "missing@example.test")).value, null);
+  assert.deepEqual(fixture.events, [
+    "sts", "iam", { action: { purpose: "reset", email: "missing@example.test" } },
+  ]);
+
+  fixture.fail("");
+  fixture.respond({ status: "issued", code: "hostile\nprovider-value" });
+  assert.equal((await fixture.request("preview")).error, unavailable);
+  assert.equal(fixture.events.filter(value => typeof value === "object").length, 1);
+
+  fixture.fail("");
+  fixture.respond({ error: "private example payload" }, 503);
+  assert.equal((await fixture.request("preview")).error, unavailable);
+  assert.equal(fixture.events.length, 3);
+
+  fixture.fail("account-redirect");
+  assert.equal((await fixture.request("preview")).error, unavailable);
+  assert.deepEqual(fixture.events, [
+    "sts", "iam", { action: { purpose: "verify", email: "owner@example.test" } },
+  ]);
+});
+
+test("preview IAM denial and connection reset never reach account-link issuance", async context => {
+  const fixture = await accountLinkFixture(context);
+  fixture.fail("iam-denied");
+  assert.equal((await fixture.request("preview", "reset")).error, unavailable);
+  assert.deepEqual(fixture.events, ["sts", "iam"]);
+
+  fixture.fail("iam-reset");
+  assert.equal((await fixture.request("preview", "reset")).error, unavailable);
+  assert.deepEqual(fixture.events, ["sts", "iam"]);
+});
+
+test("Cloud Run uses attached metadata and fails closed on metadata denial", async context => {
+  const fixture = await accountLinkFixture(context);
+  assert.equal((await fixture.request("published", "reset")).value, "fixture-account-code");
+  assert.deepEqual(fixture.events, [
+    "metadata", { action: { purpose: "reset", email: "owner@example.test" } },
+  ]);
+
+  fixture.fail("metadata-denied");
+  assert.equal((await fixture.request("published", "reset")).error, unavailable);
+  assert.deepEqual(fixture.events, ["metadata"]);
+});
+
+test("stalled Google credential requests return a bounded unavailable result", { concurrency: true, timeout: 22_000 }, async context => {
+  await Promise.all([
+    context.test("preview STS has an app deadline", async subtest => {
+      const fixture = await accountLinkFixture(subtest);
+      fixture.fail("sts-stall");
+      const outcome = await fixture.request("preview", "reset");
+      assert.equal(outcome.error, unavailable);
+      assert.ok(outcome.elapsed < 13_500);
+      assert.deepEqual(fixture.events, ["sts"]);
+    }),
+    context.test("preview IAM honors the SDK transport deadline", async subtest => {
+      const fixture = await accountLinkFixture(subtest);
+      fixture.fail("iam-stall");
+      const outcome = await fixture.request("preview", "reset");
+      assert.equal(outcome.error, unavailable);
+      assert.ok(outcome.elapsed < 11_500);
+      assert.deepEqual(fixture.events, ["sts", "iam"]);
+    }),
+    context.test("published metadata has an app deadline", async subtest => {
+      const fixture = await accountLinkFixture(subtest);
+      fixture.fail("metadata-stall");
+      const attempts = await fixture.request("published", "reset", "owner@example.test", 3);
+      assert.equal(attempts.length, 4);
+      for (const outcome of attempts) {
+        assert.equal(outcome.error, unavailable);
+        assert.ok(outcome.elapsed < 13_500);
+      }
+      assert.ok(attempts[3].elapsed < 500);
+      assert.deepEqual(fixture.events, ["metadata"]);
+    }),
+  ]);
 });
