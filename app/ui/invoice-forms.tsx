@@ -20,7 +20,7 @@ type EditingLine = { id: number; description: string; quantity: string; unitPric
 type EditData = { customerId: string; currency: Currency; issueDate: string; dueDate: string; notes: string;
   lines: { description: string; quantity: string; unitPrice: string }[]; key?: string; version?: number };
 export function InvoiceForm({ customers, invoice, onCustomer, onSave, onCancel }: {
-  customers: Customer[]; invoice?: Invoice; onCustomer: () => void;
+  customers: Customer[]; invoice?: Invoice; onCustomer?: () => void;
   onSave: (data: EditData) => Promise<void>; onCancel?: () => void;
 }) {
   const state = useSubmission();
@@ -61,7 +61,7 @@ export function InvoiceForm({ customers, invoice, onCustomer, onSave, onCancel }
           <SelectContent>{customers.map(customer => <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>)}</SelectContent>
         </Select>}
       </Labeled>
-      <div className="flex items-end"><Button type="button" onClick={onCustomer} variant="outline" className="min-h-11"><Plus aria-hidden="true" /> Add customer</Button></div>
+      {onCustomer && <div className="flex items-end"><Button type="button" onClick={onCustomer} variant="outline" className="min-h-11"><Plus aria-hidden="true" /> Add customer</Button></div>}
       <Labeled label="Issue date" required>{id => <Input id={id} required type="date" value={issueDate} onChange={e => setIssueDate(e.target.value)} className="min-h-11" />}</Labeled>
       <Labeled label="Due date" required>{id => <Input id={id} required type="date" min={issueDate} value={dueDate} onChange={e => setDueDate(e.target.value)} className="min-h-11" />}</Labeled>
       <Labeled label="Currency" required>{id => <Select value={currency} onValueChange={value => setCurrency(value as Currency)}>

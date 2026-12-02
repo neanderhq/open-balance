@@ -214,14 +214,20 @@ export function AccountAction() {
   const status = useSubmission();
 
   useEffect(() => {
-    const values = new URLSearchParams(window.location.hash.slice(1));
-    const mode = values.get("mode");
-    const code = values.get("oobCode");
-    if (mode && code && ["verifyEmail", "resetPassword"].includes(mode)) {
-      window.history.replaceState(null, "", "/account-action");
-      void Promise.resolve().then(() => setAction({ mode, code }));
+    function readActionLink() {
+      const values = new URLSearchParams(window.location.hash.slice(1));
+      const mode = values.get("mode");
+      const code = values.get("oobCode");
+      if (mode && code && ["verifyEmail", "resetPassword"].includes(mode)) {
+        window.history.replaceState(null, "", "/account-action");
+        setAction({ mode, code });
+        setDone(false);
+      }
+      setCaptured(true);
     }
-    void Promise.resolve().then(() => setCaptured(true));
+    void Promise.resolve().then(readActionLink);
+    window.addEventListener("hashchange", readActionLink);
+    return () => window.removeEventListener("hashchange", readActionLink);
   }, []);
 
   const isReset = action?.mode === "resetPassword";

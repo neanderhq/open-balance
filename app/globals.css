@@ -175,7 +175,8 @@
 /* Mobile hit areas for the finance shell's controls. */
 @media (max-width: 720px) {
   .at-framework :is(.at-block-button, .at-framework__record-link, .at-framework__record-navigation > button,
-    .at-record-page__tabs > button, .at-workspace-rail button, .at-header button) {
+    .at-record-page__tabs > button, .at-workspace-rail button, .at-header button, .at-block-select__trigger,
+    .at-collection-toolbar [role=combobox]) {
     min-height: 44px;
     min-width: 44px;
   }

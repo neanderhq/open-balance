@@ -89,7 +89,7 @@ function ReminderSettings({ path, workspace, user, refresh }: { path: string; wo
     })}>
       <ErrorMessage>{status.error}</ErrorMessage><StatusMessage>{status.notice}</StatusMessage>
       <Labeled label="Enable overdue reminders">{id => <div className="flex min-h-11 items-center">
-        <Switch id={id} checked={enabled} onCheckedChange={setEnabled} className="relative after:absolute after:-inset-3" />
+        <Switch id={id} checked={enabled} onCheckedChange={setEnabled} className="relative after:absolute after:-inset-[13px]" />
       </div>}</Labeled>
       <Labeled label="Overdue days" hint="Enter up to six whole numbers, separated by commas. For example, 1, 7, 14. Dates use UTC.">{(id,description) =>
         <Input id={id} aria-describedby={description} value={days} onChange={event => setDays(event.target.value)} className="min-h-11 sm:max-w-sm" maxLength={35} placeholder="1, 7, 14" />}

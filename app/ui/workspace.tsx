@@ -13,6 +13,7 @@ import { AttioCard } from "@/src/neander-design-pack/attio/2.0.0/AttioLayouts";
 import { AccessFrame, ErrorMessage, StatusMessage, useSubmission } from "./common";
 import { CustomerForm, InvoiceForm, IssueForm, PaymentForm } from "./invoice-forms";
 import { deliveryLabel, ExportPanel, Settings } from "./settings";
+import { useWorkspaceAccessibility } from "./workspace-accessibility";
 
 type Overlay =
   | { type: "customer"; customer?: Customer }
@@ -140,6 +141,8 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
   const [overlay,setOverlay] = useState<Overlay>(null);
   const [notice,setNotice] = useState("");
   const trigger = useRef<HTMLElement | null>(null);
+  const shell = useRef<HTMLDivElement>(null);
+  useWorkspaceAccessibility(shell, data !== null);
   const status = useSubmission();
   const path = "/workspaces/" + id;
   const refresh = useCallback(async () => {
@@ -255,7 +258,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
 
   return <>
     <h1 className="sr-only">Open Balance workspace</h1>
-    <AttioFramework model={model} actions={collectionActions} />
+    <div ref={shell}><AttioFramework model={model} actions={collectionActions} /></div>
     {(notice || status.error) && <div className="pointer-events-none fixed inset-x-4 bottom-4 z-40 mx-auto max-w-sm"><ErrorMessage>{status.error}</ErrorMessage><StatusMessage>{notice}</StatusMessage></div>}
     <Dialog open={!!overlay} onOpenChange={value => { if (!value) close(); }}>
       <DialogContent className="max-h-[calc(100svh-2rem)] overflow-y-auto max-sm:[&>[data-slot=dialog-close]]:size-11 max-sm:[&>[data-slot=dialog-close]]:grid max-sm:[&>[data-slot=dialog-close]]:place-items-center max-sm:[&>[data-slot=dialog-close]]:top-1 max-sm:[&>[data-slot=dialog-close]]:right-1 sm:max-w-2xl"
@@ -271,7 +274,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
           await changes("/customers" + (overlay.customer ? "/" + overlay.customer.id : ""),overlay.customer ? "PATCH" : "POST",value);
           setNotice("Billing contact saved."); close();
         }} />}
-        {overlay?.type === "edit" && <InvoiceForm invoice={overlay.invoice} customers={data.customers} onCustomer={() => open({ type:"customer" })} onCancel={close}
+        {overlay?.type === "edit" && <InvoiceForm invoice={overlay.invoice} customers={data.customers} onCancel={close}
           onSave={async value => { await changes("/invoices/" + overlay.invoice.id,"PATCH",value); setNotice("Draft changes saved."); close(); }} />}
         {overlay?.type === "issue" && <IssueForm invoice={overlay.invoice} cancel={close} save={async () => {
           const result = await request<InvoiceDetail>(path + "/invoices/" + overlay.invoice.id + "/issue",user,"POST",

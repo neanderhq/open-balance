@@ -300,7 +300,17 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
   };
   async function navigate(page, name) {
     const navigation = page.getByRole("button",{name:"Open navigation",exact:true});
-    if (await navigation.isVisible()) await navigation.press("Enter");
+    if (await navigation.isVisible()) {
+      await navigation.press("Enter");
+      const rail = page.getByRole("dialog",{name:"Navigation"});
+      await expect(rail).toBeFocused();
+      await page.keyboard.press("Tab");
+      assert.equal(await rail.evaluate(element=>element.contains(document.activeElement)),true);
+      await page.keyboard.press("Escape");
+      await expect(navigation).toBeFocused();
+      await navigation.press("Enter");
+      await expect(rail).toBeFocused();
+    }
     await page.getByRole("navigation",{name:"Workspace"}).getByRole("button",{name,exact:true}).press("Enter");
   }
   const quiz = async (page, label, value) => {
