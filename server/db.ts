@@ -3,7 +3,11 @@ import { Pool, type PoolClient, type QueryResultRow } from "pg";
 let pool: Pool | undefined;
 export function database() {
   if (!process.env.DATABASE_URL) throw new Error("Managed database is unavailable");
-  return pool ??= new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 4000 });
+  if (!pool) {
+    pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 10, connectionTimeoutMillis: 4000 });
+    pool.on("error", () => console.error("Open Balance idle database connection closed"));
+  }
+  return pool;
 }
 
 export async function transaction<T>(work: (client: PoolClient) => Promise<T>) {

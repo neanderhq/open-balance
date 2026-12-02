@@ -54,6 +54,13 @@ function environmentLines(environment) {
 async function restart() {
   await docker("docker", ["restart", "--time", "5", appContainer], { timeout: 30_000 });
   await waitReady(origin);
+  await expectReadyDatabase();
+}
+
+async function expectReadyDatabase() {
+  const response = await fetch(origin + "/api/ready", { signal: AbortSignal.timeout(8_000) });
+  assert.equal(response.status, 200, "The application must see the migrated database.");
+  assert.deepEqual(await response.json(), { status: "ready" });
 }
 
 try {
@@ -73,6 +80,7 @@ try {
     image,
   ], { timeout: 60_000 });
   await waitReady(origin);
+  await expectReadyDatabase();
   const entry = await fetch(origin, { signal: AbortSignal.timeout(5_000) });
   assert.ok(entry.ok, "The built image serves the normal public entry.");
   assert.match(entry.headers.get("content-type"), /^text\/html/);
