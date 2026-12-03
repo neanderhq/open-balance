@@ -62,9 +62,12 @@ test("only the workspace owner can revoke a pending invitation and prevent accep
         return { rows: [{ id: inviteId }] };
       }
       if (sql.startsWith("update outbox set state='cancelled'")) {
-        assert.match(sql, /where workspace_id=\$1 and invite_id=\$2 and state in \('queued',/);
+        const update = /^update outbox set state='cancelled' where workspace_id=\$1 and invite_id=\$2 and state in \(([^)]+)\)$/.exec(sql);
+        assert.ok(update, "Cancellation must be scoped to the workspace, invitation and delivery states");
+        const cancellableStates = update[1].split(",").map(state => state.trim());
+        assert.deepEqual(cancellableStates.sort(), ["'processing'", "'queued'", "'rejected'"]);
         assert.deepEqual(params, [workspaceId, inviteId]);
-        delivery = "cancelled";
+        if (cancellableStates.includes("'" + delivery + "'")) delivery = "cancelled";
         return { rows: [] };
       }
       if (sql.startsWith("select id,workspace_id,email from invites")) {
@@ -93,9 +96,21 @@ test("only the workspace owner can revoke a pending invitation and prevent accep
   await assert.rejects(revokeInvite(otherOwner, otherWorkspaceId, inviteId), { status: 404 });
   assert.equal(revoked, false);
   assert.equal(delivery, "queued");
-  assert.deepEqual(await revokeInvite(owner, workspaceId, inviteId), { revoked: true });
-  assert.equal(revoked, true);
-  assert.equal(delivery, "cancelled");
-  await assert.rejects(acceptInvite(invitee, { token }), { status: 404 });
-  assert.equal(members.some(member => member.uid === invitee.uid), false);
+
+  for (const [initialDelivery, expectedDelivery] of [
+    ["queued", "cancelled"],
+    ["processing", "cancelled"],
+    ["rejected", "cancelled"],
+    ["submitting", "submitting"],
+    ["accepted", "accepted"],
+    ["unknown", "unknown"],
+  ]) {
+    revoked = false;
+    delivery = initialDelivery;
+    assert.deepEqual(await revokeInvite(owner, workspaceId, inviteId), { revoked: true });
+    assert.equal(revoked, true);
+    assert.equal(delivery, expectedDelivery, `Delivery state after revocation from ${initialDelivery}`);
+    await assert.rejects(acceptInvite(invitee, { token }), { status: 404 });
+    assert.equal(members.some(member => member.uid === invitee.uid), false);
+  }
 });
