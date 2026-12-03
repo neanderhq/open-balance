@@ -146,9 +146,16 @@ function TeamSettings({ path, user }: { path: string; user: User }) {
           })}>Confirm access removal</Button>
         </div> : <Button className="min-h-11" variant="ghost" onClick={() => setRemove(member.uid)}>Remove access</Button>)}
       </li>)}</ul>}
-      {!!result?.invites.length && <ul className="space-y-2" aria-label="Pending invitations">{result.invites.map(invite => <li key={invite.id} className="border-t py-2">
-        <p className="break-all font-medium">{invite.email}</p>
-        <p className="finance-subtext">{deliveryLabel[invite.state]} · Expires {dateLabel(invite.expires_at)}</p>
+      {!!result?.invites.length && <ul className="space-y-2" aria-label="Pending invitations">{result.invites.map(invite => <li key={invite.id} className="flex flex-wrap items-center justify-between gap-2 border-t py-2">
+        <div className="min-w-0">
+          <p className="break-all font-medium">{invite.email}</p>
+          <p className="finance-subtext">{deliveryLabel[invite.state]} · Expires {dateLabel(invite.expires_at)}</p>
+        </div>
+        <Button className="min-h-11" variant="ghost" disabled={status.pending} aria-label={"Revoke invitation for " + invite.email} onClick={() => void status.run(async () => {
+          await request(path + "/team/invites/" + invite.id, user, "DELETE");
+          status.setNotice("Invitation revoked.");
+          await load();
+        })}>Revoke invitation</Button>
       </li>)}</ul>}
     </div></AttioCard>
   </AttioSection>;
