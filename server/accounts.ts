@@ -1,4 +1,5 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { SocketAddress } from "node:net";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { managedAccountCode } from "./account-links";
@@ -31,18 +32,46 @@ export async function createWorkspace(actor: Actor, value: unknown) {
   });
 }
 
-async function reserveAuthRequest(kind: "verify" | "reset", address: string) {
+const resetBudgetPrefix = "reset-budget:";
+const resetRequesterLimit = 5;
+const resetAggregateLimit = 30;
+
+function resetRequester(headers: Headers) {
+  // Cloud Run appends the observed peer address to the forwarding chain.
+  const peer = process.env.K_SERVICE && headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
+  const address = peer && SocketAddress.parse(peer.includes(":") ? `[${peer}]:0` : `${peer}:0`);
+  return address ? address.address.toLowerCase() : "anonymous";
+}
+
+async function reserveResetBudget(client: PoolClient, headers: Headers) {
+  const requester = createHmac("sha256", secret("auth-rate")).update(resetRequester(headers)).digest("hex");
+  const requesterPrefix = `${resetBudgetPrefix}${requester}:`;
+  // Serialize admission across instances, including requests for different recipients.
+  await client.query("select pg_advisory_xact_lock(21576241, 1)");
+  await client.query("delete from auth_rates where requested_at<statement_timestamp()-interval '2 minutes'");
+  const usage = await one<{ aggregate: number; requester: number }>(client,
+    "select count(*)::int as aggregate, count(*) filter (where starts_with(rate_key,$1))::int as requester " +
+    "from auth_rates where starts_with(rate_key,$2)", [requesterPrefix, resetBudgetPrefix]);
+  if (usage!.requester >= resetRequesterLimit || usage!.aggregate >= resetAggregateLimit) return false;
+  await client.query("insert into auth_rates(rate_key,requested_at) values ($1,statement_timestamp())", [requesterPrefix + randomUUID()]);
+  return true;
+}
+
+async function reserveAuthRequest(kind: "verify" | "reset", address: string, client: PoolClient | ReturnType<typeof database>) {
   const hash = createHmac("sha256", secret("auth-rate")).update(kind + ":" + address).digest("hex");
-  const row = await one<{ requested_at: Date }>(database(),
-    "insert into auth_rates(rate_key) values ($1) on conflict(rate_key) do update set requested_at=now() " +
-    "where auth_rates.requested_at<now()-interval '2 minutes' returning requested_at", [hash]);
+  const row = await one<{ requested_at: Date }>(client,
+    "insert into auth_rates(rate_key,requested_at) values ($1,statement_timestamp()) " +
+    "on conflict(rate_key) do update set requested_at=excluded.requested_at " +
+    "where auth_rates.requested_at<excluded.requested_at-interval '2 minutes' returning requested_at", [hash]);
   return row && { key: kind + ":" + hash + ":" + row.requested_at.getTime() };
 }
 
-export async function sendAccountEmail(kind: "verify" | "reset", input: { actor: Actor } | { email: unknown }) {
+export async function sendAccountEmail(kind: "verify" | "reset", input: { actor: Actor } | { email: unknown; headers: Headers }) {
   const target = "actor" in input ? input.actor.email : email.parse(input.email);
   if (("actor" in input && input.actor.verified) || !allowRecipient(target)) return { requested: true };
-  const reservation = await reserveAuthRequest(kind, target);
+  const reservation = "actor" in input ? await reserveAuthRequest(kind, target, database()) : await transaction(async client => {
+    if (await reserveResetBudget(client, input.headers)) return await reserveAuthRequest(kind, target, client);
+  });
   if (!reservation) return { requested: true };
   const appOrigin = origin();
   const code = await managedAccountCode(kind, target);
