@@ -99,6 +99,10 @@ async function sendClaim(row: Outbound) {
   if (!(await beforeSubmit(row, "submitting"))) return;
   try {
     await transaction(async client => {
+      // Keep policy stable from the final eligibility read through submission.
+      if (row.kind === "reminder" && row.workspace_id) {
+        await client.query("select id from workspaces where id=$1 for share", [row.workspace_id]);
+      }
       const invoice = await lockInvoice(client, row);
       const invite = row.invite_id ? await one(client,
         "select id from invites where id=$1 and revoked_at is null and used_at is null and expires_at>now() for share",
