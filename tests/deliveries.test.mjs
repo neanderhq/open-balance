@@ -6,11 +6,16 @@ import { SESv2Client } from "@aws-sdk/client-sesv2";
 import pg from "pg";
 
 const serverRoot = new URL("../server/", import.meta.url).href;
+const billingURL = new URL("../server/billing.ts", import.meta.url).href;
 const hook = registerHooks({
   resolve(specifier, context, nextResolve) {
     let target = specifier;
     if (specifier === "@/lib/format") {
       target = new URL("../lib/format.ts", import.meta.url).href;
+    } else if (context.parentURL === billingURL && specifier === "./auth") {
+      target = 'data:text/javascript,export async function access() { return { name: "Test workspace", billing_email: "billing@example.test" }; }';
+    } else if (context.parentURL === billingURL && specifier === "./scheduler") {
+      target = 'data:text/javascript,export async function ensureSchedule() { throw new Error("Unexpected scheduler call"); }';
     } else if (context.parentURL?.startsWith(serverRoot) && specifier.startsWith("./")) {
       target = specifier === "./documents"
         ? 'data:text/javascript,export async function ensurePdf() { return Buffer.from("pdf"); }'
@@ -21,9 +26,10 @@ const hook = registerHooks({
 });
 const { dispatch } = await import("../server/deliveries.ts");
 const { enqueue } = await import("../server/mail.ts");
+const { issueInvoice, saveReminderPolicy } = await import(billingURL);
 hook.deregister();
 
-test("a committed reminder pause cancels a claimed delivery before SES submission", async context => {
+async function mockClaimedReminder(context) {
   const recipient = "billing@example.test";
   Object.assign(process.env, {
     DATABASE_URL: "postgresql://localhost/unused",
@@ -32,7 +38,6 @@ test("a committed reminder pause cancels a claimed delivery before SES submissio
     NEANDER_EMAIL_FROM: "sender@example.test",
     AWS_SES_CONFIGURATION_SET: "test",
   });
-  const send = context.mock.method(SESv2Client.prototype, "send", async () => ({ MessageId: "test" }));
   const row = {
     id: randomUUID(), workspace_id: randomUUID(), invoice_id: randomUUID(),
     kind: "reminder", offset_days: 3, attempts: 1, state: "queued",
@@ -46,10 +51,6 @@ test("a committed reminder pause cancels a claimed delivery before SES submissio
     mail: { recipient, subject: "Reminder", text: "Reminder", html: "<p>Reminder</p>" },
   });
 
-  const workspaceLockRequested = Promise.withResolvers();
-  const pauseCommitted = Promise.withResolvers();
-  const locks = [];
-  let remindersEnabled = true;
   context.mock.method(pg.Pool.prototype, "query", async (sql, args) => {
     if (sql.startsWith("with candidate")) {
       row.state = "processing";
@@ -60,6 +61,17 @@ test("a committed reminder pause cancels a claimed delivery before SES submissio
     row.state = args[2];
     return { rowCount: 1 };
   });
+  return { row, snapshot };
+}
+
+test("a committed reminder pause cancels a claimed delivery before SES submission", async context => {
+  const { row, snapshot } = await mockClaimedReminder(context);
+  const send = context.mock.method(SESv2Client.prototype, "send", async () => ({ MessageId: "test" }));
+
+  const workspaceLockRequested = Promise.withResolvers();
+  const pauseCommitted = Promise.withResolvers();
+  const locks = [];
+  let remindersEnabled = true;
   context.mock.method(pg.Pool.prototype, "connect", async () => ({
     release() {},
     async query(sql, args) {
@@ -97,4 +109,131 @@ test("a committed reminder pause cancels a claimed delivery before SES submissio
   assert.deepEqual(locks, ["workspace", "invoice", "outbox"]);
   assert.equal(row.state, "cancelled");
   assert.equal(send.mock.callCount(), 0);
+});
+
+test("a reminder pause waits for the submission transaction to commit", async context => {
+  const { row, snapshot } = await mockClaimedReminder(context);
+  const actor = { uid: "test-user", email: "operator@example.test" };
+  const submissionStarted = Promise.withResolvers();
+  const providerResponse = Promise.withResolvers();
+  const policyWaiting = Promise.withResolvers();
+  const workspaceUnlocked = Promise.withResolvers();
+  const events = [];
+  let workspaceLockOwner;
+
+  const send = context.mock.method(SESv2Client.prototype, "send", async () => {
+    events.push("SES called");
+    submissionStarted.resolve();
+    return await providerResponse.promise;
+  });
+  context.mock.method(pg.Pool.prototype, "connect", async () => {
+    let policyUpdated = false;
+    const client = {
+      release() {},
+      async query(sql, args) {
+        if (sql === "begin" || sql.startsWith("set local")) return;
+        if (sql === "commit" || sql === "rollback") {
+          if (workspaceLockOwner === client) {
+            events.push("submission " + sql);
+            workspaceLockOwner = undefined;
+            workspaceUnlocked.resolve();
+          }
+          if (policyUpdated) events.push("policy " + sql);
+          return;
+        }
+        if (sql === "select id from workspaces where id=$1 for share") {
+          assert.deepEqual(args, [row.workspace_id]);
+          workspaceLockOwner = client;
+          return { rows: [{ id: row.workspace_id }] };
+        }
+        if (sql.startsWith("select sent_at from invoices")) {
+          return { rows: [{ sent_at: new Date() }] };
+        }
+        if (sql.startsWith("select i.snapshot")) {
+          assert.equal(workspaceLockOwner, client);
+          events.push("eligibility read");
+          return { rows: [{ snapshot, sent_at: new Date(), paid: false, reminders_enabled: true, reminder_days: [3] }] };
+        }
+        if (sql.startsWith("select state,attempts")) {
+          return { rows: [{ state: row.state, attempts: row.attempts, valid: true }] };
+        }
+        if (sql.startsWith("update workspaces set reminder_days=")) {
+          assert.deepEqual(args, [row.workspace_id, [3], false]);
+          // Model the conflicting workspace update on a separate connection.
+          assert.ok(workspaceLockOwner);
+          assert.notEqual(workspaceLockOwner, client);
+          events.push("policy waiting");
+          policyWaiting.resolve();
+          await workspaceUnlocked.promise;
+          policyUpdated = true;
+          return;
+        }
+        if (sql.startsWith("update outbox set state='cancelled'") || sql.startsWith("insert into activity")) return;
+        assert.match(sql, /^update outbox set state=\$2,provider_id/);
+        assert.equal(workspaceLockOwner, client);
+        assert.deepEqual(args, [row.id, "accepted", "test"]);
+        row.state = args[1];
+      },
+    };
+    return client;
+  });
+
+  const worker = dispatch(row.id);
+  let pause;
+  try {
+    await Promise.race([submissionStarted.promise, worker]);
+    assert.equal(send.mock.callCount(), 1);
+
+    pause = saveReminderPolicy(actor, row.workspace_id, { enabled: false, days: [3] });
+    await Promise.race([policyWaiting.promise, pause, worker]);
+    assert.deepEqual(events, ["eligibility read", "SES called", "policy waiting"]);
+    assert.equal(row.state, "submitting");
+
+    providerResponse.resolve({ MessageId: "test" });
+    await worker;
+    assert.equal(events[3], "submission commit");
+    assert.deepEqual(await pause, { saved: true });
+    assert.deepEqual(events, ["eligibility read", "SES called", "policy waiting", "submission commit", "policy commit"]);
+    assert.equal(row.state, "accepted");
+    assert.equal(send.mock.callCount(), 1);
+  } finally {
+    providerResponse.resolve({ MessageId: "test" });
+    await worker.catch(() => {});
+    workspaceUnlocked.resolve();
+    await pause?.catch(() => {});
+  }
+});
+
+test("issueInvoice locks the workspace counter before the draft invoice", async context => {
+  const actor = { uid: "test-user", email: "operator@example.test" };
+  const workspaceId = randomUUID();
+  const invoiceId = randomUUID();
+  const recipient = "billing@example.test";
+  const transactions = [];
+  context.mock.method(pg.Pool.prototype, "connect", async () => {
+    const queries = [];
+    transactions.push(queries);
+    return {
+      release() {},
+      async query(sql, args) {
+        if (sql.startsWith("set local")) return;
+        if (sql === "begin" || sql === "rollback") {
+          queries.push(sql);
+          return;
+        }
+        if (sql === "select id from workspaces where id=$1 for no key update") {
+          assert.deepEqual(args, [workspaceId]);
+          queries.push("workspace lock");
+          return { rows: [{ id: workspaceId }] };
+        }
+        assert.match(sql, /for update of i$/);
+        assert.deepEqual(args, [workspaceId, invoiceId]);
+        queries.push("invoice lock");
+        return { rows: [{ id: invoiceId, number: null, version: 2, recipient, demo: false }] };
+      },
+    };
+  });
+
+  await assert.rejects(issueInvoice(actor, workspaceId, invoiceId, 1, recipient), /draft or billing contact changed/i);
+  assert.deepEqual(transactions, [["begin", "workspace lock", "invoice lock", "rollback"]]);
 });
