@@ -20,6 +20,20 @@ type Overlay =
   | { type: "edit" | "issue" | "payment"; invoice: Invoice }
   | null;
 
+type Collection = "invoices" | "customers";
+type WorkspaceView = WorkspaceData & { extended?: Partial<Record<Collection, true>> };
+
+function mergeRows<T extends { id: string }>(first: T[], rest: T[]) {
+  const ids = new Set(first.map(row => row.id));
+  return [...first, ...rest.filter(row => !ids.has(row.id))];
+}
+
+function replaceRow<T extends { id: string }>(rows: T[], updated: T) {
+  return rows.some(row => row.id === updated.id)
+    ? rows.map(row => row.id === updated.id ? updated : row)
+    : [...rows, updated];
+}
+
 function statusLabel(invoice: Invoice) {
   if (invoice.delivery === "rejected" || invoice.delivery === "unknown") return deliveryLabel[invoice.delivery];
   if (invoice.delivery === "queued" || invoice.delivery === "processing" || invoice.delivery === "submitting") return "Email queued";
@@ -136,27 +150,63 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
   id: string; workspaces: WorkspaceSummary[]; user: User; demo: boolean;
   onSignOut: () => Promise<void>; onSelect: (id: string) => void; onExit: () => Promise<void>;
 }) {
-  const [data,setData] = useState<WorkspaceData | null>(null);
+  const [data,setData] = useState<WorkspaceView | null>(null);
   const [loadError,setLoadError] = useState("");
   const [overlay,setOverlay] = useState<Overlay>(null);
   const [notice,setNotice] = useState("");
   const trigger = useRef<HTMLElement | null>(null);
   const shell = useRef<HTMLDivElement>(null);
+  const pollIndex = useRef(0);
   useWorkspaceAccessibility(shell, data !== null);
   const status = useSubmission();
   const path = "/workspaces/" + id;
   const refresh = useCallback(async () => {
     const fresh = await request<WorkspaceData>(path,user);
-    setData(fresh);
+    setData(current => current ? {
+      ...fresh,
+      invoices: mergeRows(fresh.invoices, current.invoices),
+      customers: mergeRows(fresh.customers, current.customers),
+      invoiceCursor: current.extended?.invoices ? current.invoiceCursor : fresh.invoiceCursor,
+      customerCursor: current.extended?.customers ? current.customerCursor : fresh.customerCursor,
+      extended: current.extended,
+    } : fresh);
     setLoadError("");
   },[path,user]);
+  const loadRecord = useCallback(async (collection: Collection, recordId: string) => {
+    const recordPath = path + "/" + collection + "/" + recordId;
+    if (collection === "invoices") {
+      const { invoice } = await request<Pick<InvoiceDetail, "invoice">>(recordPath + "?summary=1",user);
+      setData(current => current && { ...current, invoices: replaceRow(current.invoices, invoice) });
+    } else {
+      const customer = await request<Customer>(recordPath,user);
+      setData(current => current && { ...current, customers: replaceRow(current.customers, customer) });
+    }
+  },[path,user]);
   useEffect(() => { void Promise.resolve().then(refresh).catch(error => setLoadError(message(error))); },[refresh]);
-  const queued = data?.invoices.some(invoice => ["queued", "processing", "submitting"].includes(invoice.delivery ?? "")) ?? false;
+  const ready = data !== null;
   useEffect(() => {
-    if (!queued) return;
-    const timer = window.setInterval(() => { void refresh().catch(() => {}); },5000);
-    return () => window.clearInterval(timer);
-  }, [queued,refresh]);
+    if (!ready) return;
+    const openLinkedRecord = () => {
+      const match = /^#(invoices|customers)\/([\dA-Fa-f-]{36})$/.exec(window.location.hash);
+      if (match && (match[1] === "invoices" || match[1] === "customers")) {
+        void loadRecord(match[1], match[2]).catch(() => {});
+      }
+    };
+    openLinkedRecord();
+    window.addEventListener("hashchange", openLinkedRecord);
+    return () => window.removeEventListener("hashchange", openLinkedRecord);
+  }, [ready,loadRecord]);
+  useEffect(() => {
+    const queued = data?.invoices.filter(invoice => ["queued", "processing", "submitting"].includes(invoice.delivery ?? ""));
+    if (!queued?.length) return;
+    const timer = window.setTimeout(() => {
+      const invoice = queued[pollIndex.current++ % queued.length];
+      void loadRecord("invoices", invoice.id).catch(() => {
+        void refresh().catch(() => {});
+      });
+    },5000);
+    return () => window.clearTimeout(timer);
+  }, [data,loadRecord,refresh]);
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(""),2600);
@@ -180,9 +230,31 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
     </div>}
   </AccessFrame>;
   const workspace = data.workspace;
+  const more = (collection: Collection) => {
+    const invoices = collection === "invoices";
+    const cursor = invoices ? data.invoiceCursor : data.customerCursor;
+    if (!cursor) return undefined;
+    return <Button type="button" variant="outline" className="m-2 min-h-11" disabled={status.pending}
+      onClick={() => void status.run(async () => {
+        const query = new URLSearchParams({ [invoices ? "invoiceAfter" : "customerAfter"]: cursor });
+        const page = await request<WorkspaceData>(path + "?" + query, user);
+        setData(current => current && {
+          ...current,
+          ...(invoices
+            ? { invoices: mergeRows(current.invoices, page.invoices), invoiceCursor: page.invoiceCursor }
+            : { customers: mergeRows(current.customers, page.customers), customerCursor: page.customerCursor }),
+          extended: { ...current.extended, [collection]: true },
+        });
+      })}>Load more {collection}</Button>;
+  };
   const changes = async (suffix: string, method: string, value?: unknown) => {
-    await request(path + suffix,user,method,value);
+    const saved = await request<{ id?: string }>(path + suffix,user,method,value);
     await refresh();
+    const [,collection,recordId] = suffix.split("/");
+    if (collection === "invoices" || collection === "customers") {
+      const id = recordId || saved.id;
+      if (id) await loadRecord(collection,id);
+    }
   };
   const startNewInvoice = async (values: unknown) => {
     const saved = await request<{ id: string }>(path + "/invoices",user,"POST",values);
@@ -219,7 +291,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
     workspaces: workspaces.map(workspace => ({ id: workspace.id, name: workspace.name, initials: workspace.name.slice(0,2).toUpperCase() })),
     pages: [
       { id:"create", label:"New invoice", icon:"plus", title:"New invoice", description:"Save an itemized draft, then review the billing recipient before sending.", content:
-        <AttioCard><InvoiceForm customers={data.customers} onCustomer={() => open({ type:"customer" })} onSave={startNewInvoice} /></AttioCard> },
+        <AttioCard><InvoiceForm customers={data.customers} moreCustomers={more("customers")} onCustomer={() => open({ type:"customer" })} onSave={startNewInvoice} /></AttioCard> },
       { id:"exports",label:"Reconciliation",icon:"download",title:"Reconciliation",description:"Export invoice and payment data for your accounting system. Join the files by invoice reference.",content:<ExportPanel path={path} user={user} /> },
       ...(workspace.role === "owner" ? [{ id:"billing-settings",label:"Workspace settings",icon:"settings" as const,title:"Workspace settings",
         content:<Settings path={path} workspace={workspace} user={user} demo={demo} refresh={refresh} /> }] : []),
@@ -235,6 +307,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
           { key:"delivery",label:"Delivery",icon:"mail",width:185 },
         ],
         records:invoiceRecords,
+        footer:more("invoices"),
         emptyState:{ title:"No invoices to show",description:"Open New invoice to create a draft, or clear your filter." },
       },
       {
@@ -250,6 +323,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
             primaryAction:{ id:"edit-customer",label:"Edit billing contact",icon:"note" },
           },
         })),
+        footer:more("customers"),
         emptyState:{ title:"No customers to show",description:"Add a customer from the New invoice form." },
       },
     ],
@@ -275,12 +349,13 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
           await changes("/customers" + (overlay.customer ? "/" + overlay.customer.id : ""),overlay.customer ? "PATCH" : "POST",value);
           setNotice("Billing contact saved."); close();
         }} />}
-        {overlay?.type === "edit" && <InvoiceForm invoice={overlay.invoice} customers={data.customers} onCancel={close}
+        {overlay?.type === "edit" && <InvoiceForm invoice={overlay.invoice} customers={data.customers} moreCustomers={more("customers")} onCancel={close}
           onSave={async value => { await changes("/invoices/" + overlay.invoice.id,"PATCH",value); setNotice("Draft changes saved."); close(); }} />}
         {overlay?.type === "issue" && <IssueForm invoice={overlay.invoice} cancel={close} save={async () => {
           const result = await request<InvoiceDetail>(path + "/invoices/" + overlay.invoice.id + "/issue",user,"POST",
             { version:overlay.invoice.version,recipient:overlay.invoice.recipient });
           await refresh();
+          setData(current => current && { ...current, invoices:replaceRow(current.invoices,result.invoice) });
           setNotice(result.invoice.delivery ? deliveryLabel[result.invoice.delivery] : "Updated invoice delivery.");
           close();
         }} />}

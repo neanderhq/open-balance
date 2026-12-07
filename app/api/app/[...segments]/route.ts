@@ -1,12 +1,24 @@
 import { z } from "zod";
 import { acceptInvite, createWorkspace, inviteFinance, listWorkspaces, removeFinance, sendAccountEmail, team } from "@/server/accounts";
 import { access, authConfig, identity } from "@/server/auth";
-import { downloadPdf, editDraft, exportCsv, getWorkspace, invoiceDetail, issueInvoice, recordPayment, retryInvoice,
+import { customerDetail, downloadPdf, editDraft, exportCsv, getWorkspace, invoiceDetail, issueInvoice, recordPayment, retryInvoice,
   saveCustomer, saveDraft, saveReminderPolicy, updateWorkspace } from "@/server/billing";
 import { transaction } from "@/server/db";
 import { loadDemo } from "@/server/demo";
 import { body, handle, HttpError } from "@/server/http";
 import { email, uuid } from "@/server/validation";
+
+const customerCursor = z.tuple([z.string().max(120).regex(/^[^\u0000]*$/u), uuid]);
+function parseCustomerCursor(value: string | null) {
+  if (value === null) return null;
+  let decoded: unknown;
+  try {
+    decoded = JSON.parse(z.string().max(300).parse(value));
+  } catch {
+    throw new HttpError(400, "Invalid customer cursor.");
+  }
+  return customerCursor.parse(decoded);
+}
 
 type Context = { params: Promise<{ segments: string[] }> };
 async function run(request: Request, context: Context) {
@@ -36,17 +48,26 @@ async function run(request: Request, context: Context) {
   if (length === 1 && area === "accept-invite" && method === "POST") return await acceptInvite(actor, await body(request));
   if (area !== "workspaces" || length < 2 || length > 5) throw new HttpError(404, "This page is unavailable.");
   const workspaceId = uuid.parse(id);
-  if (length === 2 && method === "GET") return await getWorkspace(actor, workspaceId);
+  if (length === 2 && method === "GET") {
+    const params = new URL(request.url).searchParams;
+    return await getWorkspace(actor, workspaceId, {
+      invoice: uuid.nullable().parse(params.get("invoiceAfter")),
+      customer: parseCustomerCursor(params.get("customerAfter")),
+    });
+  }
   if (length === 2 && method === "PATCH") return await updateWorkspace(actor, workspaceId, await body(request));
 
   if (length === 3 && resource === "customers" && method === "POST") return await saveCustomer(actor, workspaceId, await body(request));
+  if (length === 4 && resource === "customers" && method === "GET") return await customerDetail(actor, workspaceId, uuid.parse(key));
   if (length === 4 && resource === "customers" && method === "PATCH") {
     return await saveCustomer(actor, workspaceId, await body(request), uuid.parse(key));
   }
   if (length === 3 && resource === "invoices" && method === "POST") return await saveDraft(actor, workspaceId, await body(request));
   if ((length === 4 || length === 5) && resource === "invoices") {
     const invoiceId = uuid.parse(key);
-    if (length === 4 && method === "GET") return await invoiceDetail(actor, workspaceId, invoiceId);
+    if (length === 4 && method === "GET") {
+      return await invoiceDetail(actor, workspaceId, invoiceId, new URL(request.url).searchParams.get("summary") !== "1");
+    }
     if (length === 4 && method === "PATCH") return await editDraft(actor, workspaceId, invoiceId, await body(request));
     if (action === "pdf" && method === "GET") return await downloadPdf(actor, workspaceId, invoiceId);
     if (action === "issue" && method === "POST") {

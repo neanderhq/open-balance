@@ -12,7 +12,10 @@ export type Invoice = {
 };
 export type Workspace = { id: string; name: string; role: "owner" | "finance"; billing_email: string; reminder_days: number[]; reminders_enabled: boolean; demo_loaded: boolean };
 export type WorkspaceSummary = Pick<Workspace, "id" | "name" | "role">;
-export type WorkspaceData = { workspace: Workspace; invoices: Invoice[]; customers: Customer[] };
+export type WorkspaceData = {
+  workspace: Workspace; invoices: Invoice[]; customers: Customer[];
+  invoiceCursor: string | null; customerCursor: string | null;
+};
 export type InvoiceDetail = {
   invoice: Invoice;
   activity: Array<{ id: string; kind: string; actor: string | null; detail: string | null; created_at: string }>;

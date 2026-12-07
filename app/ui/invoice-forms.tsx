@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -19,8 +19,9 @@ const defaultDue = () => {
 type EditingLine = { id: number; description: string; quantity: string; unitPrice: string };
 type EditData = { customerId: string; currency: Currency; issueDate: string; dueDate: string; notes: string;
   lines: { description: string; quantity: string; unitPrice: string }[]; key?: string; version?: number };
-export function InvoiceForm({ customers, invoice, onCustomer, onSave, onCancel }: {
+export function InvoiceForm({ customers, invoice, moreCustomers, onCustomer, onSave, onCancel }: {
   customers: Customer[]; invoice?: Invoice; onCustomer?: () => void;
+  moreCustomers?: ReactNode;
   onSave: (data: EditData) => Promise<void>; onCancel?: () => void;
 }) {
   const state = useSubmission();
@@ -57,10 +58,17 @@ export function InvoiceForm({ customers, invoice, onCustomer, onSave, onCancel }
       <Labeled label="Customer" hint={selected ? "Billing contact: " + selected.billing_email : undefined} required>{(id, description) =>
         <Select value={customerId} onValueChange={setCustomerId}>
           <SelectTrigger id={id} title={selected?.name} aria-describedby={description} className="min-h-11 w-full"><SelectValue placeholder="Select a customer" /></SelectTrigger>
-          <SelectContent>{customers.map(customer => <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>)}</SelectContent>
+          <SelectContent>
+            {invoice && !customers.some(customer => customer.id === invoice.customer_id) &&
+              <SelectItem value={invoice.customer_id}>{invoice.customer}</SelectItem>}
+            {customers.map(customer => <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>)}
+          </SelectContent>
         </Select>}
       </Labeled>
-      {onCustomer && <div className="flex items-end"><Button type="button" onClick={onCustomer} variant="outline" className="min-h-11"><Plus aria-hidden="true" /> Add customer</Button></div>}
+      {(onCustomer || moreCustomers) && <div className="flex flex-wrap items-end gap-2">
+        {onCustomer && <Button type="button" onClick={onCustomer} variant="outline" className="min-h-11"><Plus aria-hidden="true" /> Add customer</Button>}
+        {moreCustomers}
+      </div>}
       <Labeled label="Issue date" required>{id => <Input id={id} required type="date" value={issueDate} onChange={e => setIssueDate(e.target.value)} className="min-h-11" />}</Labeled>
       <Labeled label="Due date" required>{id => <Input id={id} required type="date" min={issueDate} value={dueDate} onChange={e => setDueDate(e.target.value)} className="min-h-11" />}</Labeled>
       <Labeled label="Currency" required>{id => <Select value={currency} onValueChange={value => setCurrency(value as Currency)}>

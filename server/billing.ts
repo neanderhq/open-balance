@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import type { PoolClient } from "pg";
 import type { Customer, Invoice } from "@/lib/contracts";
-import { decimal, reference } from "@/lib/format";
+import { reference } from "@/lib/format";
 import { access, type Actor } from "./auth";
+import { invoiceSelect, readCollections, readCsvBatch, streamCsv, type CollectionCursors } from "./billing-collections";
 import { requireRecipient } from "./config";
 import { database, logActivity, one, transaction } from "./db";
 import { dispatch, invoiceMail } from "./deliveries";
@@ -12,27 +13,20 @@ import { enqueue } from "./mail";
 import { ensureSchedule } from "./scheduler";
 import { createInvoice, customerInput, invoiceAmounts, paymentInput, policyInput, updateInvoice, type InvoiceInput, workspaceInput } from "./validation";
 
-const invoiceSelect = "select i.id,i.customer_id,i.number,i.issue_date::text,i.due_date::text,i.currency," +
-  "i.total_minor,i.lines,i.notes,i.version,i.demo,i.sent_at," +
-  "coalesce(i.snapshot->>'customer',c.name) as customer,coalesce(i.snapshot->>'recipient',c.billing_email) as recipient," +
-  "case when p.invoice_id is not null then 'Paid' when i.sent_at is null then 'Draft' " +
-  "when i.due_date < (now() at time zone 'UTC')::date then 'Overdue' else 'Sent' end as status," +
-  "delivery.state as delivery,p.paid_on::text,p.method as payment_method,p.reference as payment_reference," +
-  "case when p.invoice_id is null and i.sent_at is not null and w.reminders_enabled and not i.demo " +
-  "then (i.due_date+(select min(n) from unnest(w.reminder_days) as n where n>coalesce(" +
-    "(select max(x.offset_days) from outbox x where x.workspace_id=i.workspace_id and x.invoice_id=i.id " +
-    "and x.kind='reminder'),0)))::text end as next_reminder " +
-  "from invoices i join customers c on c.workspace_id=i.workspace_id and c.id=i.customer_id " +
-  "join workspaces w on w.id=i.workspace_id " +
-  "left join payments p on p.workspace_id=i.workspace_id and p.invoice_id=i.id " +
-  "left join outbox delivery on delivery.workspace_id=i.workspace_id and delivery.invoice_id=i.id and delivery.kind='invoice' ";
-
-export async function getWorkspace(actor: Actor, workspaceId: string) {
+export async function getWorkspace(actor: Actor, workspaceId: string, cursors: CollectionCursors) {
   return await transaction(async client => {
     const workspace = await access(client, actor, workspaceId, false, true);
-    const invoices = await client.query<Invoice>(invoiceSelect + "where i.workspace_id=$1 order by i.created_at desc,i.number desc", [workspaceId]);
-    const customers = await client.query<Customer>("select id,name,billing_email,billing_address from customers where workspace_id=$1 order by name,id", [workspaceId]);
-    return { workspace, invoices: invoices.rows, customers: customers.rows };
+    return { workspace, ...await readCollections(client, workspaceId, cursors) };
+  });
+}
+
+export async function customerDetail(actor: Actor, workspaceId: string, id: string) {
+  return await transaction(async client => {
+    await access(client, actor, workspaceId, false, true);
+    const customer = await one<Customer>(client,
+      "select id,name,billing_email,billing_address from customers where workspace_id=$1 and id=$2", [workspaceId, id]);
+    if (!customer) throw new HttpError(404, "Customer unavailable.");
+    return customer;
   });
 }
 
@@ -109,11 +103,12 @@ export async function editDraft(actor: Actor, workspaceId: string, invoiceId: st
   });
 }
 
-export async function invoiceDetail(actor: Actor, workspaceId: string, id: string) {
+export async function invoiceDetail(actor: Actor, workspaceId: string, id: string, includeHistory = true) {
   return await transaction(async client => {
     await access(client, actor, workspaceId, false, true);
     const invoice = await one<Invoice>(client, invoiceSelect + "where i.workspace_id=$1 and i.id=$2", [workspaceId, id]);
     if (!invoice) throw new HttpError(404, "Invoice unavailable.");
+    if (!includeHistory) return { invoice, activity: [], reminders: [] };
     const activity = await client.query("select id,kind,actor,detail,created_at from activity " +
       "where workspace_id=$1 and invoice_id=$2 order by id desc", [workspaceId,id]);
     const reminders = await client.query("select id,state,offset_days,accepted_at,created_at from outbox " +
@@ -227,23 +222,20 @@ export async function downloadPdf(actor: Actor, workspaceId: string, id: string)
     "Content-Disposition": 'attachment; filename="' + reference(snapshot.number) + '.pdf"' } });
 }
 
-function csvCell(value: string) {
-  const safe = /^[\s\uFEFF]*[+=@\-\t\r\n]/u.test(value) ? "'" + value : value;
-  return '"' + safe.replaceAll('"', '""') + '"';
-}
 export async function exportCsv(actor: Actor, workspaceId: string, type: "invoices" | "payments") {
-  const rows = await transaction(async client => {
+  const { through, first } = await transaction(async client => {
     await access(client, actor, workspaceId, false, true);
-    return (await client.query<Invoice>(invoiceSelect + "where i.workspace_id=$1 and " +
-      (type === "payments" ? "p.invoice_id is not null" : "i.sent_at is not null") + " order by i.number", [workspaceId])).rows;
+    const last = await one<{ number: number }>(client,
+      "select number from invoices where workspace_id=$1 and number is not null order by number desc limit 1", [workspaceId]);
+    const through = last?.number ?? 0;
+    return { through, first: await readCsvBatch(client, workspaceId, type, 0, through) };
   });
-  const heading = type === "invoices"
-    ? ["Invoice", "Customer", "Issue date", "Due date", "Currency", "Amount", "Status"]
-    : ["Invoice", "Customer", "Payment date", "Currency", "Amount", "Method", "Payment reference"];
-  const lines = rows.map(item => type === "invoices"
-    ? [reference(item.number), item.customer, item.issue_date, item.due_date, item.currency, decimal(item.total_minor,item.currency), item.status]
-    : [reference(item.number), item.customer, item.paid_on!, item.currency, decimal(item.total_minor,item.currency), item.payment_method!, item.payment_reference!]);
-  const value = [heading, ...lines].map(line => line.map(csvCell).join(",")).join("\r\n") + "\r\n";
-  return new Response(value, { headers: { ...privateHeaders, "Content-Type": "text/csv; charset=utf-8",
+  const stream = streamCsv(type, first, async after => {
+    return await transaction(async client => {
+      await access(client, actor, workspaceId, false, true);
+      return await readCsvBatch(client, workspaceId, type, after, through);
+    });
+  });
+  return new Response(stream, { headers: { ...privateHeaders, "Content-Type": "text/csv; charset=utf-8",
     "Content-Disposition": 'attachment; filename="' + type + '.csv"' } });
 }

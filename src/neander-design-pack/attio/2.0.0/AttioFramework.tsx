@@ -59,6 +59,7 @@ export type FrameworkObject = {
   defaultView?: 'table' | 'kanban';
   kanban?: AttioKanbanConfig;
   emptyState?: { title?: string; description?: string };
+  footer?: ReactNode;
 };
 export type FrameworkModule = FrameworkObject;
 /** A customer page with no ready-made framework screen (a campaign, report or settings
@@ -602,7 +603,7 @@ function ObjectView({ object, favorites, query, selected, onSelectionChange, det
     {moveError && <AttioNotice tone="error" onDismiss={() => setMoveError('')}>{moveError}</AttioNotice>}
     {layout === 'kanban' && object.kanban ? <AttioKanbanBoard singular={object.singular} icon={object.icon} records={rows.map((row) => ({ id: row.id, name: row.name, fields: Object.fromEntries(Object.entries(row).filter(([key]) => !['id', 'name'].includes(key)).map(([key, value]) => [key, String(value)])) }))} config={object.kanban} fieldLabels={fieldLabels} onOpen={onDetail} canOpen={hasRecordPage} onEdit={onRecordAction && canHandleRecordAction('edit') ? (id) => onRecordAction(id, 'edit') : undefined} onMove={onRowsChange ? moveCard : undefined} onCreate={onCreate} saving={movePending}/> : <AttioRecordsLayout>
       {rows.length ? <><AttioDataTable columns={columns} rows={rows} sort={sortLabel === 'Last interaction' ? null : { key: keyForLabel(sortLabel), direction: sortDirection }} onSortChange={(next) => { setSortLabel(next.key === 'name' ? 'Name' : availableColumns.find((column) => column.key === next.key)?.label ?? 'Name'); setSortDirection(next.direction); }} onRowsChange={onRowsChange && !movePending ? update : undefined} confirmEdits onHeaderAction={(_, action) => { if (action === 'add') addColumn(); }} selected={selected} onSelectionChange={onSelectionChange}/><div className="at-framework__table-footer">{rows.length} count</div></> : <><AttioDataTable columns={columns} rows={[]} onHeaderAction={(_, action) => { if (action === 'add') addColumn(); }} selected={selected} onSelectionChange={onSelectionChange}/><div className="at-framework__table-footer">0 count</div><AttioEmpty variant="records" icon={object.icon} title={object.emptyState?.title ?? `No ${object.singular.toLowerCase()} records`} description={object.emptyState?.description ?? (object.id === 'users' ? 'User records let you track the users of your product.' : `Create a ${object.singular.toLowerCase()} record to get started with this view.`)} secondaryAction={onImport && <AttioButton leadingIcon="download" onClick={onImport}>Import CSV</AttioButton>} action={onCreate && <AttioButton variant="primary" leadingIcon="plus" onClick={() => onCreate()}>New {object.singular}</AttioButton>}/></>}
-    </AttioRecordsLayout>}</div>
+    </AttioRecordsLayout>}{object.footer}</div>
     {detailPage && <section className={`at-framework__record-drawer${layout === 'kanban' ? ' at-framework__record-drawer--kanban' : ''}${detailOpen ? ' is-open' : ''}`} aria-label={`${detail?.name ?? object.singular} record panel`}>{detailPage}</section>}
   </div>;
 }
