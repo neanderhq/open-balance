@@ -6,7 +6,7 @@ import { extname } from "node:path";
 import { test } from "node:test";
 import { Pool } from "pg";
 
-test("anonymous resets share requester and aggregate budgets and reclaim expired rows", async context => {
+test("reset admission shares a transactional budget, preserves cooldowns, and expires old rows", async context => {
   const server = new URL("../server/", import.meta.url).href;
   const provider = "data:text/javascript," + encodeURIComponent(`
     export const calls = [];
@@ -37,7 +37,6 @@ test("anonymous resets share requester and aggregate budgets and reclaim expired
   context.after(() => hooks.deregister());
 
   const environment = {
-    K_SERVICE: "reset-fixture",
     DATABASE_URL: "postgresql://localhost/fixture",
     OPEN_BALANCE_ORIGIN: "https://example.test",
     OPEN_BALANCE_RUNTIME_SECRET: randomBytes(32).toString("hex"),
@@ -56,63 +55,87 @@ test("anonymous resets share requester and aggregate budgets and reclaim expired
   let now = Date.now();
   let inserts = 0;
   const rows = new Map();
-  const client = {
-    release() {},
-    async query(sql, [key, prefix] = []) {
-      if (sql.startsWith("delete from auth_rates")) {
-        assert.match(sql, /requested_at<statement_timestamp\(\)-interval '2 minutes'/);
-        for (const [rateKey, requestedAt] of rows) {
-          if (requestedAt < now - 120_000) rows.delete(rateKey);
+  let lockTail = Promise.resolve();
+  let activeTransactions = 0;
+  let maxActive = 0;
+  context.mock.method(Pool.prototype, "connect", async () => {
+    let inTransaction = false;
+    let locked = false;
+    let unlock;
+    return {
+      release() { assert.equal(inTransaction, false); },
+      async query(sql, [key] = []) {
+        if (sql === "begin") {
+          assert.equal(inTransaction, false);
+          inTransaction = true;
+          maxActive = Math.max(maxActive, ++activeTransactions);
+        } else if (sql === "commit" || sql === "rollback") {
+          assert.equal(inTransaction, true);
+          inTransaction = false;
+          activeTransactions--;
+          unlock?.();
+        } else if (sql.startsWith("select pg_advisory_xact_lock(")) {
+          assert.ok(inTransaction && !locked);
+          const previous = lockTail;
+          lockTail = new Promise(resolve => { unlock = resolve; });
+          await previous;
+          locked = true;
+        } else if (!sql.startsWith("set local ")) {
+          assert.ok(inTransaction && locked, "admission must use the locked transaction");
+          if (sql.startsWith("delete from auth_rates")) {
+            assert.match(sql, /requested_at<statement_timestamp\(\)-interval '2 minutes'/);
+            for (const [rateKey, requestedAt] of rows) {
+              if (requestedAt < now - 120_000) rows.delete(rateKey);
+            }
+          } else if (sql.startsWith("select count(*)")) {
+            return { rows: [{ aggregate: [...rows.keys()].filter(value => value.startsWith(key)).length }] };
+          } else if (sql.startsWith("insert into auth_rates")) {
+            inserts++;
+            if (sql.includes("on conflict") && rows.get(key) >= now - 120_000) return { rows: [] };
+            rows.set(key, now);
+            return { rows: [{ requested_at: new Date(now) }] };
+          } else {
+            assert.fail(`Unexpected query ${sql}`);
+          }
         }
-      } else if (sql.startsWith("select count(*)")) {
-        const keys = [...rows.keys()];
-        return { rows: [{ aggregate: keys.filter(value => value.startsWith(prefix)).length,
-          requester: keys.filter(value => value.startsWith(key)).length }] };
-      } else if (sql.startsWith("insert into auth_rates")) {
-        inserts++;
-        if (sql.includes("on conflict") && rows.get(key) >= now - 120_000) return { rows: [] };
-        rows.set(key, now);
-        return { rows: [{ requested_at: new Date(now) }] };
-      } else {
-        assert.match(sql, /^(begin|commit|rollback|set local |select pg_advisory_xact_lock)/);
-      }
-      return { rows: [] };
-    },
-  };
-  context.mock.method(Pool.prototype, "connect", async () => client);
+        return { rows: [] };
+      },
+    };
+  });
 
   const { POST } = await import("../app/api/app/[...segments]/route.ts");
   const { calls } = await import(provider);
-  let address = 0;
-  async function reset(requester) {
-    const email = `person-${++address}@example.test`;
+  async function reset(email) {
     const response = await POST(new Request("https://example.test/api/app/reset", {
       method: "POST",
-      headers: { "content-type": "application/json", "x-forwarded-for": `192.0.2.${address}, 198.51.100.${requester}` },
+      headers: { "content-type": "application/json" },
       body: JSON.stringify({ email }),
     }), { params: Promise.resolve({ segments: ["reset"] }) });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { requested: true });
   }
 
-  for (let attempt = 0; attempt < 5; attempt++) await reset(1);
-  assert.equal(calls.length, 5);
-  const requesterInserts = inserts;
-  await reset(1);
-  assert.equal(inserts, requesterInserts);
-  assert.equal(calls.length, 5);
+  const recipient = "owner@example.test";
+  await reset(recipient);
+  await reset(recipient);
+  assert.equal(calls.length, 1);
+  assert.equal(rows.size, 2, "a cooldown hit consumes no shared slot");
 
-  for (let attempt = 5; attempt < 30; attempt++) await reset(2 + Math.floor(attempt / 5));
+  await Promise.all(Array.from({ length: 34 }, (_, index) => reset(`person-${index}@example.test`)));
+  assert.ok(maxActive > 1);
   assert.equal(calls.length, 30);
+  assert.equal(rows.size, 60);
+  assert.equal(inserts, 61, "requests over the shared limit never reach the recipient insert");
   const aggregateInserts = inserts;
-  await reset(8);
+  await reset("another@example.test");
   assert.equal(inserts, aggregateInserts);
   assert.equal(calls.length, 30);
 
   const expired = [...rows.keys()];
   assert.ok(expired.length > 0);
   now += 120_001;
-  await reset(1);
+  await reset(recipient);
   assert.equal(calls.length, 31);
-  assert.ok(expired.every(key => !rows.has(key)));
+  assert.equal(rows.size, 2);
+  assert.equal(expired.filter(key => rows.has(key)).length, 1, "only the renewed recipient key remains");
 });

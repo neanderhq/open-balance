@@ -1,5 +1,4 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
-import { SocketAddress } from "node:net";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import { managedAccountCode } from "./account-links";
@@ -33,29 +32,7 @@ export async function createWorkspace(actor: Actor, value: unknown) {
 }
 
 const resetBudgetPrefix = "reset-budget:";
-const resetRequesterLimit = 5;
 const resetAggregateLimit = 30;
-
-function resetRequester(headers: Headers) {
-  // Cloud Run appends the observed peer address to the forwarding chain.
-  const peer = process.env.K_SERVICE && headers.get("x-forwarded-for")?.split(",").at(-1)?.trim();
-  const address = peer && SocketAddress.parse(peer.includes(":") ? `[${peer}]:0` : `${peer}:0`);
-  return address ? address.address.toLowerCase() : "anonymous";
-}
-
-async function reserveResetBudget(client: PoolClient, headers: Headers) {
-  const requester = createHmac("sha256", secret("auth-rate")).update(resetRequester(headers)).digest("hex");
-  const requesterPrefix = `${resetBudgetPrefix}${requester}:`;
-  // Serialize admission across instances, including requests for different recipients.
-  await client.query("select pg_advisory_xact_lock(21576241, 1)");
-  await client.query("delete from auth_rates where requested_at<statement_timestamp()-interval '2 minutes'");
-  const usage = await one<{ aggregate: number; requester: number }>(client,
-    "select count(*)::int as aggregate, count(*) filter (where starts_with(rate_key,$1))::int as requester " +
-    "from auth_rates where starts_with(rate_key,$2)", [requesterPrefix, resetBudgetPrefix]);
-  if (usage!.requester >= resetRequesterLimit || usage!.aggregate >= resetAggregateLimit) return false;
-  await client.query("insert into auth_rates(rate_key,requested_at) values ($1,statement_timestamp())", [requesterPrefix + randomUUID()]);
-  return true;
-}
 
 async function reserveAuthRequest(kind: "verify" | "reset", address: string, client: PoolClient | ReturnType<typeof database>) {
   const hash = createHmac("sha256", secret("auth-rate")).update(kind + ":" + address).digest("hex");
@@ -66,12 +43,28 @@ async function reserveAuthRequest(kind: "verify" | "reset", address: string, cli
   return row && { key: kind + ":" + hash + ":" + row.requested_at.getTime() };
 }
 
-export async function sendAccountEmail(kind: "verify" | "reset", input: { actor: Actor } | { email: unknown; headers: Headers }) {
+async function reserveResetRequest(address: string) {
+  return await transaction(async client => {
+    // Serialize both reservations across app instances. A cooldown hit leaves the shared budget available.
+    await client.query("select pg_advisory_xact_lock(21576241, 1)");
+    await client.query("delete from auth_rates where requested_at<statement_timestamp()-interval '2 minutes'");
+    const usage = await one<{ aggregate: number }>(client,
+      "select count(*)::int as aggregate from auth_rates where starts_with(rate_key,$1)", [resetBudgetPrefix]);
+    if (usage!.aggregate >= resetAggregateLimit) return;
+
+    const reservation = await reserveAuthRequest("reset", address, client);
+    if (reservation) {
+      await client.query("insert into auth_rates(rate_key,requested_at) values ($1,statement_timestamp())",
+        [resetBudgetPrefix + randomUUID()]);
+    }
+    return reservation;
+  });
+}
+
+export async function sendAccountEmail(kind: "verify" | "reset", input: { actor: Actor } | { email: unknown }) {
   const target = "actor" in input ? input.actor.email : email.parse(input.email);
   if (("actor" in input && input.actor.verified) || !allowRecipient(target)) return { requested: true };
-  const reservation = "actor" in input ? await reserveAuthRequest(kind, target, database()) : await transaction(async client => {
-    if (await reserveResetBudget(client, input.headers)) return await reserveAuthRequest(kind, target, client);
-  });
+  const reservation = "actor" in input ? await reserveAuthRequest(kind, target, database()) : await reserveResetRequest(target);
   if (!reservation) return { requested: true };
   const appOrigin = origin();
   const code = await managedAccountCode(kind, target);

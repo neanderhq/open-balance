@@ -22,7 +22,7 @@ async function run(request: Request, context: Context) {
   }
   if (length === 1 && area === "reset" && method === "POST") {
     const payload = z.object({ email }).parse(await body(request));
-    return await sendAccountEmail("reset", { ...payload, headers: request.headers });
+    return await sendAccountEmail("reset", payload);
   }
   if (length === 1 && area === "verify" && method === "POST") {
     return await sendAccountEmail("verify", { actor: await identity(request, false) });
