@@ -24,6 +24,6 @@ commands:
   install: [pnpm, install, --frozen-lockfile]
   check: [pnpm, run, check]
   test: [pnpm, run, test]
-  verify: [node, scripts/template-smoke.mjs]
+  verify: [pnpm, run, test:template]
 seed:
   command: [pnpm, run, seed]

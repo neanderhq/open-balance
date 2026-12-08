@@ -12,6 +12,8 @@ The Neander preview and Publish recipe is [documented here](docs/neander-runtime
 
 For qualification, set the deployment’s exact designated test recipient addresses before opening the app. Enable the optional fictional data loader only in a demonstration environment. An empty real workspace starts without sample records or an active reminder schedule.
 
+`pnpm test:template` prepares Firebase CLI 15.19.0 in a temporary directory and installs Playwright Chromium before running the existing built-image smoke test. It needs `NEANDER_TEMPLATE_IMAGE`, `NEANDER_TEMPLATE_TEST_DATABASE_URL` and the disposable `OPEN_BALANCE_RUNTIME_SECRET`; no global Firebase installation is required for this command.
+
 ## Operating behavior
 
 - Drafts stay editable until issue. Issuing freezes the numbered invoice, seller, billing recipient and item amounts. A retry of the same operation keeps its number and PDF.
