@@ -18,7 +18,7 @@
     "test:production": "node scripts/verify-production.mjs",
     "migrate": "node .neander/migrate.mjs",
     "seed": "node scripts/seed.mjs",
-    "test:template": "node scripts/template-smoke.mjs",
+    "test:template": "node scripts/test-template.mjs",
     "test:product": "node scripts/local-product-smoke.mjs"
   },
   "dependencies": {
