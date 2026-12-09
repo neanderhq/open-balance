@@ -63,19 +63,19 @@ function AuthForm({ auth, invite, onVerificationError }: { auth: Auth; invite: s
     })}>
       <ErrorMessage>{status.error}</ErrorMessage>
       <StatusMessage>{status.notice}</StatusMessage>
-      <Labeled label="Email address" required>{id => <Input id={id} type="email" autoComplete="email" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)} className="min-h-11" />}</Labeled>
+      <Labeled label="Email address" required>{id => <Input id={id} type="email" autoComplete="email" required maxLength={254} value={email} onChange={e => setEmail(e.target.value)} className="max-md:min-h-11" />}</Labeled>
       {mode !== "reset" && <Labeled label="Password" required hint={mode === "signup" ? "Use at least 12 characters." : undefined}>{(id, details) =>
         <Input id={id} type="password" required minLength={mode === "signup" ? 12 : undefined} maxLength={256} aria-describedby={details}
-          autoComplete={mode === "signup" ? "new-password" : "current-password"} value={password} onChange={e => setPassword(e.target.value)} className="min-h-11" />}
+          autoComplete={mode === "signup" ? "new-password" : "current-password"} value={password} onChange={e => setPassword(e.target.value)} className="max-md:min-h-11" />}
       </Labeled>}
       <div className="entry-actions">
         <SubmitButton pending={status.pending} pendingLabel="Please wait…">{mode === "signup" ? "Create account" : mode === "reset" ? "Request reset link" : "Sign in"}</SubmitButton>
-        {mode === "signin" && <Button variant="ghost" type="button" onClick={() => change("reset")} className="min-h-11">Forgot password?</Button>}
+        {mode === "signin" && <Button variant="ghost" type="button" onClick={() => change("reset")} className="max-md:min-h-11">Forgot password?</Button>}
       </div>
     </form>
     <div className="entry-alternate">
-      {mode === "signin" ? <><span>New to Open Balance?</span><Button variant="link" className="min-h-11 px-1" type="button" onClick={() => change("signup")}>Create an account</Button></>
-        : <Button variant="link" className="min-h-11 px-0" type="button" onClick={() => change("signin")}>Back to sign in</Button>}
+      {mode === "signin" ? <><span>New to Open Balance?</span><Button variant="link" className="max-md:min-h-11 px-1" type="button" onClick={() => change("signup")}>Create an account</Button></>
+        : <Button variant="link" className="max-md:min-h-11 px-0" type="button" onClick={() => change("signin")}>Back to sign in</Button>}
     </div>
   </AccessFrame>;
 }
@@ -86,17 +86,17 @@ function VerifyEmail({ user, error, onContinue, onSignOut }: { user: User; error
     <ErrorMessage>{status.error || error}</ErrorMessage>
     <StatusMessage>{status.notice}</StatusMessage>
     <div className="grid gap-2">
-      <Button className="min-h-11" disabled={status.pending} onClick={() => void status.run(async () => {
+      <Button className="max-md:min-h-11" disabled={status.pending} onClick={() => void status.run(async () => {
         await user.reload();
         if (!user.emailVerified) throw new Error("Email verification is still pending. Open the link first.");
         await user.getIdToken(true);
         onContinue();
       })}>I’ve verified my email</Button>
-      <Button className="min-h-11" variant="outline" disabled={status.pending} onClick={() => void status.run(async () => {
+      <Button className="max-md:min-h-11" variant="outline" disabled={status.pending} onClick={() => void status.run(async () => {
         await request("/verify", user, "POST");
         status.setNotice("Verification requested. Check your inbox before requesting another link.");
       })}>Send verification email</Button>
-      <Button className="min-h-11" variant="ghost" onClick={() => void status.run(onSignOut)}>Sign out</Button>
+      <Button className="max-md:min-h-11" variant="ghost" onClick={() => void status.run(onSignOut)}>Sign out</Button>
     </div>
   </AccessFrame>;
 }
@@ -131,7 +131,7 @@ export function Entry() {
 
   if (!ready || user === undefined) return <AccessFrame title="Open Balance" description={error ? "Workspace sign-in needs managed identity." : "Loading your secure workspace."}>
     <ErrorMessage>{error}</ErrorMessage>
-    {error && <Button className="min-h-11" variant="outline" onClick={load}>Try again</Button>}
+    {error && <Button className="max-md:min-h-11" variant="outline" onClick={load}>Try again</Button>}
   </AccessFrame>;
   if (!user) return <AuthForm auth={ready.auth} invite={invite} onVerificationError={setVerificationError} />;
   const leave = async () => { await signOut(ready.auth); };
@@ -168,15 +168,15 @@ function WorkspaceEntry({ user, invite, demo, onSignOut, onInviteDone }: {
 
   if (invite) return <AccessFrame title="Join the finance team" description={"You are signed in as " + user.email + "."}>
     <ErrorMessage>{submission.error}</ErrorMessage>
-    <Button className="min-h-11" disabled={submission.pending} onClick={() => void submission.run(async () => {
+    <Button className="max-md:min-h-11" disabled={submission.pending} onClick={() => void submission.run(async () => {
       const result = await request<{ id: string }>("/accept-invite", user, "POST", { token: invite });
       await load(result.id);
       select(result.id);
       onInviteDone();
     })}>Accept Finance invitation</Button>
     <div className="entry-actions">
-      <Button variant="ghost" className="min-h-11" onClick={() => void submission.run(onSignOut)}>Use another account</Button>
-      <Button variant="link" onClick={onInviteDone} className="min-h-11">Continue without invitation</Button>
+      <Button variant="ghost" className="max-md:min-h-11" onClick={() => void submission.run(onSignOut)}>Use another account</Button>
+      <Button variant="link" onClick={onInviteDone} className="max-md:min-h-11">Continue without invitation</Button>
     </div>
   </AccessFrame>;
 
@@ -186,8 +186,8 @@ function WorkspaceEntry({ user, invite, demo, onSignOut, onInviteDone }: {
   if (!workspaces) return <AccessFrame title="Your workspaces" description={loadFailure ? "Membership could not load." : "Loading your membership."}>
     <ErrorMessage>{submission.error || loadFailure}</ErrorMessage>
     <div className="entry-actions">
-      <Button variant="outline" className="min-h-11" onClick={() => void submission.run(() => load())}>Retry loading</Button>
-      <Button variant="ghost" className="min-h-11" onClick={() => void submission.run(onSignOut)}>Sign out</Button>
+      <Button variant="outline" className="max-md:min-h-11" onClick={() => void submission.run(() => load())}>Retry loading</Button>
+      <Button variant="ghost" className="max-md:min-h-11" onClick={() => void submission.run(onSignOut)}>Sign out</Button>
     </div>
   </AccessFrame>;
 
@@ -201,11 +201,11 @@ function WorkspaceEntry({ user, invite, demo, onSignOut, onInviteDone }: {
       });
     }}>
       <ErrorMessage>{submission.error}</ErrorMessage>
-      <Labeled label="Workspace name" required>{id => <Input id={id} name="name" className="min-h-11" maxLength={100} required />}</Labeled>
-      <Labeled label="Billing reply address" required>{id => <Input id={id} name="billingEmail" type="email" className="min-h-11" defaultValue={user.email ?? ""} maxLength={254} required />}</Labeled>
+      <Labeled label="Workspace name" required>{id => <Input id={id} name="name" className="max-md:min-h-11" maxLength={100} required />}</Labeled>
+      <Labeled label="Billing reply address" required>{id => <Input id={id} name="billingEmail" type="email" className="max-md:min-h-11" defaultValue={user.email ?? ""} maxLength={254} required />}</Labeled>
       <div className="entry-actions">
         <SubmitButton pending={submission.pending}>Create workspace</SubmitButton>
-        <Button variant="ghost" className="min-h-11" type="button" onClick={() => void submission.run(onSignOut)}>Sign out</Button>
+        <Button variant="ghost" className="max-md:min-h-11" type="button" onClick={() => void submission.run(onSignOut)}>Sign out</Button>
       </div>
     </form>
   </AccessFrame>;
@@ -236,11 +236,11 @@ export function AccountAction() {
   }, []);
 
   const isReset = action?.mode === "resetPassword";
-  const back = <Button asChild variant="ghost" className="min-h-11"><Link href="/">Back to Open Balance</Link></Button>;
+  const back = <Button asChild variant="ghost" className="max-md:min-h-11"><Link href="/">Back to Open Balance</Link></Button>;
   if (done) return <AccessFrame title={isReset ? "Password changed" : "Email verified"} description={isReset ? "Sign in with your new password." : "Return to your workspace to finish signing in."}>{back}</AccessFrame>;
   if (!captured || !ready || !action) return <AccessFrame title="Account action" description={!captured ? "Opening your secure link." : action ? "Connecting to managed identity." : "Open the latest link from your email."}>
     <ErrorMessage>{error}</ErrorMessage>
-    {error && <Button className="min-h-11" variant="outline" onClick={load}>Try again</Button>}{back}
+    {error && <Button className="max-md:min-h-11" variant="outline" onClick={load}>Try again</Button>}{back}
   </AccessFrame>;
 
   return <AccessFrame title={isReset ? "Choose a new password" : "Verify your email"} description={isReset ? "Use at least 12 characters." : "Confirm your address to continue to Open Balance."}>
@@ -268,7 +268,7 @@ export function AccountAction() {
       });
     }}>
       <ErrorMessage>{status.error}</ErrorMessage>
-      {isReset && <Labeled label="New password" required>{id => <Input id={id} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={256} required className="min-h-11" />}</Labeled>}
+      {isReset && <Labeled label="New password" required>{id => <Input id={id} name="password" type="password" autoComplete="new-password" minLength={12} maxLength={256} required className="max-md:min-h-11" />}</Labeled>}
       <div className="entry-actions"><SubmitButton pending={status.pending}>{isReset ? "Reset password" : "Verify email address"}</SubmitButton>{back}</div>
     </form>
   </AccessFrame>;
