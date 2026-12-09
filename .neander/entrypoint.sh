@@ -1,13 +1,16 @@
 #!/bin/sh
 set -eu
-# The runner writes literal KEY=value lines. Never source/eval this file.
+# Read literal KEY=value records; never execute the secret bundle.
 if [ -f /run/secrets/neander_environment ]; then
   while IFS= read -r line || [ -n "$line" ]; do
     [ -n "$line" ] || continue
     case "$line" in *=*) ;; *) exit 1 ;; esac
     key=${line%%=*}
-    case "$key" in ''|[0-9]*|*[!a-zA-Z0-9_]*) exit 1 ;; esac
-    export "$line"
+    case "$key" in
+      DATABASE_URL|OPEN_BALANCE_ORIGIN|OPEN_BALANCE_TICK_ARN|OPEN_BALANCE_RUNTIME_SECRET|OPEN_BALANCE_TEST_RECIPIENTS|OPEN_BALANCE_DEMO|NEANDER_AUTH_PROJECT_ID|NEANDER_AUTH_TENANT_ID|NEANDER_AUTH_API_KEY|NEANDER_AUTH_DOMAIN|NEANDER_AUTH_PROVIDERS|NEANDER_AUTH_ACCOUNT_LINK_URL|NEANDER_STORAGE_BUCKET|GOOGLE_CLOUD_PROJECT|GOOGLE_APPLICATION_CREDENTIALS|GOOGLE_EXTERNAL_ACCOUNT_ALLOW_EXECUTABLES|AWS_REGION|AWS_DEFAULT_REGION|AWS_ACCESS_KEY_ID|AWS_SECRET_ACCESS_KEY|AWS_SESSION_TOKEN|AWS_WEB_IDENTITY_TOKEN_FILE|AWS_ROLE_ARN|AWS_SES_CONFIGURATION_SET|NEANDER_EMAIL_FROM|NEANDER_EMAIL_API_URL|NEANDER_EMAIL_INBOUND_ADDRESS|AWS_SCHEDULER_GROUP|AWS_SCHEDULER_EXECUTION_ROLE_ARN|AWS_LAMBDA_EXECUTION_ROLE_ARN|AWS_LAMBDA_FUNCTION_PREFIX)
+        export "$line" ;;
+      *) exit 1 ;;
+    esac
   done < /run/secrets/neander_environment
 fi
 exec "$@"
