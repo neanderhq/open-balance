@@ -32,7 +32,7 @@ const bundle = join(temporary, "environment");
 const listenHost = listenUrl.hostname === "localhost" ? "127.0.0.1" : listenUrl.hostname;
 const hostNetwork = process.platform === "linux";
 const networking = hostNetwork
-  ? ["--network", "host"]
+  ? ["--network", "host", "--env", `PORT=${listenUrl.port}`, "--env", `HOSTNAME=${listenHost.replace(/^\[|\]$/g, "")}`]
   : ["--publish", `${listenHost}:${listenUrl.port}:8080`];
 let fixture;
 let containerAttempted = false;
@@ -66,17 +66,16 @@ async function expectReadyDatabase() {
 try {
   fixture = await createProductFixture({ origin, containerUrl, databaseUrl });
   await writeFile(bundle, environmentLines({
-    ...fixture.environment,
     DATABASE_URL: containerUrl(databaseUrl),
     OPEN_BALANCE_ORIGIN: origin,
     OPEN_BALANCE_RUNTIME_SECRET: runtimeSecret,
-    ...(hostNetwork ? { PORT: listenUrl.port, HOSTNAME: listenHost.replace(/^\[|\]$/g, "") } : {}),
   }), { mode: 0o444 });
   containerAttempted = true;
   await docker("docker", [
     "run", "--detach", "--pull=never", "--init", "--name", appContainer,
     "--mount", `type=bind,source=${bundle},target=/run/secrets/neander_environment,readonly`,
     ...networking,
+    ...Object.entries(fixture.environment).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
     image,
   ], { timeout: 60_000 });
   await waitReady(origin);
