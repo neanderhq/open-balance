@@ -24,20 +24,20 @@ export function ExportPanel({ path, user }: { path: string; user: User }) {
     <StatusMessage>{status.notice}</StatusMessage>
     <AttioCard><div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
       <div>
-        <h2 className="text-base font-semibold">Invoice records</h2>
+        <h2 className="text-sm font-semibold">Invoice records</h2>
         <p className="finance-subtext">Issued invoices with customer, dates, currency, amount and status.</p>
       </div>
-      <Button disabled={status.pending} className="min-h-11" variant="outline" onClick={() => void status.run(async () => {
+      <Button disabled={status.pending} className="max-md:min-h-11" variant="outline" onClick={() => void status.run(async () => {
         await download(path + "/export/invoices", user, "invoices.csv");
         status.setNotice("Invoice CSV downloaded.");
       })}><Download aria-hidden="true" /> Download invoices</Button>
     </div></AttioCard>
     <AttioCard><div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
       <div>
-        <h2 className="text-base font-semibold">External payment records</h2>
+        <h2 className="text-sm font-semibold">External payment records</h2>
         <p className="finance-subtext">Payments include the invoice reference and the payment date, method and reference.</p>
       </div>
-      <Button disabled={status.pending} className="min-h-11" variant="outline" onClick={() => void status.run(async () => {
+      <Button disabled={status.pending} className="max-md:min-h-11" variant="outline" onClick={() => void status.run(async () => {
         await download(path + "/export/payments", user, "payments.csv");
         status.setNotice("Payment CSV downloaded.");
       })}><Download aria-hidden="true" /> Download payments</Button>
@@ -67,8 +67,8 @@ function BillingSettings({ path, workspace, user, refresh }: { path: string; wor
     }}>
       <ErrorMessage focusOnError>{status.error}</ErrorMessage><StatusMessage>{status.notice}</StatusMessage>
       <div className="grid gap-4 sm:grid-cols-2">
-        <Labeled label="Workspace name" required>{id => <Input id={id} name="name" className="min-h-11" required maxLength={100} defaultValue={workspace.name} />}</Labeled>
-        <Labeled label="Billing reply address" required>{id => <Input id={id} name="billingEmail" type="email" required maxLength={254} className="min-h-11" defaultValue={workspace.billing_email} />}</Labeled>
+        <Labeled label="Workspace name" required>{id => <Input id={id} name="name" className="max-md:min-h-11" required maxLength={100} defaultValue={workspace.name} />}</Labeled>
+        <Labeled label="Billing reply address" required>{id => <Input id={id} name="billingEmail" type="email" required maxLength={254} className="max-md:min-h-11" defaultValue={workspace.billing_email} />}</Labeled>
       </div>
       <SubmitButton pending={status.pending}>Save billing identity</SubmitButton>
     </form></AttioCard>
@@ -88,11 +88,11 @@ function ReminderSettings({ path, workspace, user, refresh }: { path: string; wo
       status.setNotice(enabled ? "Reminder schedule saved." : "Reminders are paused.");
     })}>
       <ErrorMessage focusOnError>{status.error}</ErrorMessage><StatusMessage>{status.notice}</StatusMessage>
-      <Labeled label="Enable overdue reminders">{id => <div className="flex min-h-11 items-center">
-        <Switch id={id} checked={enabled} onCheckedChange={setEnabled} className="relative after:absolute after:-inset-[13px]" />
+      <Labeled label="Enable overdue reminders">{id => <div className="flex max-md:min-h-11 items-center">
+        <Switch id={id} checked={enabled} onCheckedChange={setEnabled} className="relative after:absolute after:inset-[min(0px,calc((100%_-_44px)/2))]" />
       </div>}</Labeled>
       <Labeled label="Overdue days" hint="Enter up to six whole numbers, separated by commas. For example, 1, 7, 14. Dates use UTC.">{(id,description) =>
-        <Input id={id} aria-describedby={description} value={days} onChange={event => setDays(event.target.value)} className="min-h-11 sm:max-w-sm" maxLength={35} placeholder="1, 7, 14" />}
+        <Input id={id} aria-describedby={description} value={days} onChange={event => setDays(event.target.value)} className="max-md:min-h-11 sm:max-w-sm" maxLength={35} placeholder="1, 7, 14" />}
       </Labeled>
       <SubmitButton pending={status.pending}>Save reminder schedule</SubmitButton>
     </form></AttioCard>
@@ -128,23 +128,23 @@ function TeamSettings({ path, user }: { path: string; user: User }) {
       }}>
         <ErrorMessage focusOnError>{status.error}</ErrorMessage><ErrorMessage>{loadError}</ErrorMessage><StatusMessage>{status.notice}</StatusMessage>
         <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-end">
-          <div className="w-full max-w-sm"><Labeled label="Finance email address" required>{id => <Input id={id} name="email" type="email" maxLength={254} required className="min-h-11" />}</Labeled></div>
+          <div className="w-full max-w-sm"><Labeled label="Finance email address" required>{id => <Input id={id} name="email" type="email" maxLength={254} required className="max-md:min-h-11" />}</Labeled></div>
           <SubmitButton pending={status.pending} pendingLabel="Sending…">Send Finance invitation</SubmitButton>
         </div>
       </form>
       {!result && !loadError && <p className="finance-subtext" role="status">Loading team…</p>}
-      {loadError && <Button variant="outline" className="min-h-11" onClick={() => void load()}>Reload team</Button>}
+      {loadError && <Button variant="outline" className="max-md:min-h-11" onClick={() => void load()}>Reload team</Button>}
       {result && <ul className="space-y-2" aria-label="Workspace members">{result.members.map(member => <li key={member.uid} className="flex flex-wrap items-center justify-between gap-2 border-t py-2">
         <div className="min-w-0"><p className="break-all font-medium">{member.email}</p><p className="finance-subtext">{member.role === "owner" ? "Owner" : "Finance"}</p></div>
         {member.role === "finance" && (remove === member.uid ? <div className="flex flex-wrap gap-2">
-          <Button className="min-h-11" variant="outline" onClick={() => setRemove(null)}>Keep member</Button>
-          <Button className="min-h-11" variant="destructive" disabled={status.pending} onClick={() => void status.run(async () => {
+          <Button className="max-md:min-h-11" variant="outline" onClick={() => setRemove(null)}>Keep member</Button>
+          <Button className="max-md:min-h-11" variant="destructive" disabled={status.pending} onClick={() => void status.run(async () => {
             await request(path + "/team/" + encodeURIComponent(member.uid),user,"DELETE");
             setRemove(null);
             status.setNotice("Finance access removed.");
             await load();
           })}>Confirm access removal</Button>
-        </div> : <Button className="min-h-11" variant="ghost" onClick={() => setRemove(member.uid)}>Remove access</Button>)}
+        </div> : <Button className="max-md:min-h-11" variant="ghost" onClick={() => setRemove(member.uid)}>Remove access</Button>)}
       </li>)}</ul>}
       {!!result?.invites.length && <ul className="space-y-2" aria-label="Pending invitations">{result.invites.map(invite => <li key={invite.id} className="border-t py-2">
         <p className="break-all font-medium">{invite.email}</p>
@@ -159,7 +159,7 @@ function DemoSettings({ path, user, workspace, refresh }: { path: string; user: 
   return <AttioSection title="Fictional examples" description="Load example customers and invoices in four statuses. Examples cannot send email.">
     <AttioCard><div className="space-y-3">
       <ErrorMessage focusOnError>{status.error}</ErrorMessage>
-      <Button variant="outline" disabled={workspace.demo_loaded || status.pending} className="min-h-11" onClick={() => void status.run(async () => {
+      <Button variant="outline" disabled={workspace.demo_loaded || status.pending} className="max-md:min-h-11" onClick={() => void status.run(async () => {
         await request(path + "/demo", user, "POST");
         await refresh();
       })}>{workspace.demo_loaded ? "Examples are loaded" : "Load fictional data"}</Button>

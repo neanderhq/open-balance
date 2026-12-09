@@ -116,7 +116,7 @@ function InvoiceHistory({ path,user }: { path:string; user:User }) {
   }, [path,user]);
   useEffect(() => { void Promise.resolve().then(load); }, [load]);
   return <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-base font-semibold">Invoice activity</h2><Button variant="outline" className="min-h-11" onClick={() => void load()}>Refresh activity</Button></div>
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">Invoice activity</h2><Button variant="outline" className="max-md:min-h-11" onClick={() => void load()}>Refresh activity</Button></div>
     <ErrorMessage>{error}</ErrorMessage>
     {!detail && !error && <p role="status">Loading activity…</p>}
     {detail && <><ol className="space-y-3">
@@ -175,8 +175,8 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
   if (!data) return <AccessFrame title="Your finance workspace" description={loadError ? "Workspace data is temporarily unavailable." : "Loading invoices and customers."}>
     <ErrorMessage>{loadError || status.error}</ErrorMessage>
     {loadError && <div className="entry-actions">
-      <Button variant="outline" className="min-h-11" onClick={() => void status.run(refresh)}>Reload workspace</Button>
-      <Button variant="ghost" className="min-h-11" onClick={() => void status.run(onExit)}>Return to workspaces</Button>
+      <Button variant="outline" className="max-md:min-h-11" onClick={() => void status.run(refresh)}>Reload workspace</Button>
+      <Button variant="ghost" className="max-md:min-h-11" onClick={() => void status.run(onExit)}>Return to workspaces</Button>
     </div>}
   </AccessFrame>;
   const workspace = data.workspace;
@@ -258,7 +258,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
     : overlay?.type === "edit" ? "Edit invoice draft" : overlay?.type === "issue" ? "Review invoice delivery" : "Record external payment";
 
   return <>
-    <h1 className="sr-only">Open Balance workspace</h1>
+    <header className="sr-only"><h1>Open Balance workspace</h1></header>
     <div ref={shell} onSubmitCapture={() => setNotice("")}><AttioFramework model={model} actions={collectionActions} /></div>
     {(notice || status.error) && <div className="pointer-events-none fixed inset-x-4 bottom-4 z-40 mx-auto max-w-sm"><ErrorMessage>{status.error}</ErrorMessage><StatusMessage>{notice}</StatusMessage></div>}
     <Dialog open={!!overlay} onOpenChange={value => { if (!value) close(); }}>

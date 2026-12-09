@@ -1,4 +1,5 @@
 contract_version: 1
+minimum_neander_release: "2026.12.1796554755"
 id: open-balance
 title: Open Balance
 description: |
@@ -24,6 +25,6 @@ commands:
   install: [pnpm, install, --frozen-lockfile]
   check: [pnpm, run, check]
   test: [pnpm, run, test]
-  verify: [node, scripts/template-smoke.mjs]
+  verify: [pnpm, run, test:template]
 seed:
   command: [pnpm, run, seed]
