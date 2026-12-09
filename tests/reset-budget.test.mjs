@@ -54,13 +54,16 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
 
   let now = Date.now();
   let inserts = 0;
-  const rows = new Map();
+  let rows = new Map();
+  const sharedInsertError = new Error("Injected shared-budget insert failure");
+  let failSharedInsert = false;
   let lockTail = Promise.resolve();
   let activeTransactions = 0;
   let maxActive = 0;
   context.mock.method(Pool.prototype, "connect", async () => {
     let inTransaction = false;
     let locked = false;
+    let transactionRows;
     let unlock;
     return {
       release() { assert.equal(inTransaction, false); },
@@ -71,6 +74,7 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
           maxActive = Math.max(maxActive, ++activeTransactions);
         } else if (sql === "commit" || sql === "rollback") {
           assert.equal(inTransaction, true);
+          if (sql === "commit" && locked) rows = transactionRows;
           inTransaction = false;
           activeTransactions--;
           unlock?.();
@@ -80,19 +84,31 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
           lockTail = new Promise(resolve => { unlock = resolve; });
           await previous;
           locked = true;
+          transactionRows = new Map(rows);
         } else if (!sql.startsWith("set local ")) {
           assert.ok(inTransaction && locked, "admission must use the locked transaction");
           if (sql.startsWith("delete from auth_rates")) {
             assert.match(sql, /requested_at<statement_timestamp\(\)-interval '2 minutes'/);
-            for (const [rateKey, requestedAt] of rows) {
-              if (requestedAt < now - 120_000) rows.delete(rateKey);
+            for (const [rateKey, requestedAt] of transactionRows) {
+              if (requestedAt < now - 120_000) transactionRows.delete(rateKey);
             }
           } else if (sql.startsWith("select count(*)")) {
-            return { rows: [{ aggregate: [...rows.keys()].filter(value => value.startsWith(key)).length }] };
+            return { rows: [{ aggregate: [...transactionRows.keys()].filter(value => value.startsWith(key)).length }] };
           } else if (sql.startsWith("insert into auth_rates")) {
             inserts++;
-            if (sql.includes("on conflict") && rows.get(key) >= now - 120_000) return { rows: [] };
-            rows.set(key, now);
+            if (sql.includes("on conflict")) {
+              assert.match(sql, /^insert into auth_rates\(rate_key,requested_at\) values \(\$1,statement_timestamp\(\)\)/);
+              assert.match(sql, /on conflict\(rate_key\) do update set requested_at=excluded\.requested_at where auth_rates\.requested_at<excluded\.requested_at-interval '2 minutes' returning requested_at$/);
+              if (transactionRows.get(key) >= now - 120_000) return { rows: [] };
+            } else {
+              assert.ok(key.startsWith("reset-budget:"));
+              if (failSharedInsert) {
+                assert.equal(transactionRows.size, rows.size + 1, "recipient reservation precedes the shared insert");
+                failSharedInsert = false;
+                throw sharedInsertError;
+              }
+            }
+            transactionRows.set(key, now);
             return { rows: [{ requested_at: new Date(now) }] };
           } else {
             assert.fail(`Unexpected query ${sql}`);
@@ -138,4 +154,17 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   assert.equal(calls.length, 31);
   assert.equal(rows.size, 2);
   assert.equal(expired.filter(key => rows.has(key)).length, 1, "only the renewed recipient key remains");
+
+  const { sendAccountEmail } = await import("../server/accounts.ts");
+  const retryRecipient = "retry@example.test";
+  const committedRows = new Map(rows);
+  const providerCalls = calls.length;
+  failSharedInsert = true;
+  await assert.rejects(sendAccountEmail("reset", { email: retryRecipient }), error => error === sharedInsertError);
+  assert.deepEqual(rows, committedRows, "the failed transaction leaves no new reservations");
+  assert.equal(calls.length, providerCalls, "the failed request never reaches the provider");
+
+  await reset(retryRecipient);
+  assert.equal(rows.size, committedRows.size + 2, "the retry commits both reservations");
+  assert.deepEqual(calls.slice(providerCalls), [{ kind: "reset", email: retryRecipient }]);
 });
