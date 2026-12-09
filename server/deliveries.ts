@@ -33,10 +33,11 @@ async function claim(id?: string) {
     ") update outbox o set state='processing',attempts=attempts+1,claimed_at=now() from candidate c where o.id=c.id returning o.*", [id ?? null]);
 }
 
-async function beforeSubmit(row: Outbound, state: "cancelled" | "rejected" | "queued" | "submitting") {
+async function transitionClaim(row: Outbound, state: "cancelled" | "rejected" | "queued" | "submitting" | "unknown",
+  from: "processing" | "submitting" = "processing") {
   const result = await database().query("update outbox set state=$3,available_at=" +
     "case when $3='queued' then now()+make_interval(secs=>30*attempts) else available_at end " +
-    "where id=$1 and attempts=$2 and state='processing'", [row.id, row.attempts, state]);
+    "where id=$1 and attempts=$2 and state=$4", [row.id, row.attempts, state, from]);
   return result.rowCount === 1;
 }
 
@@ -77,14 +78,14 @@ async function sendClaim(row: Outbound) {
   try {
     mail = readPayload(row.payload);
     if (!allowRecipient(mail.recipient)) {
-      await beforeSubmit(row, "cancelled");
+      await transitionClaim(row, "cancelled");
       return;
     }
     if (row.invoice_id && row.workspace_id) {
       const invoice = await one<{ snapshot: Snapshot }>(database(), "select snapshot from invoices where workspace_id=$1 and id=$2",
         [row.workspace_id, row.invoice_id]);
       if (!invoice) {
-        await beforeSubmit(row, "cancelled");
+        await transitionClaim(row, "cancelled");
         return;
       }
       const bytes = await ensurePdf(row.workspace_id, row.invoice_id, invoice.snapshot);
@@ -93,10 +94,11 @@ async function sendClaim(row: Outbound) {
   } catch (error) {
     const cause = error as { name?: string; code?: string | number };
     console.error("Open Balance mail preparation failed", cause?.name ?? "Error", cause?.code ?? "");
-    await beforeSubmit(row, row.attempts < 4 ? "queued" : "rejected");
+    await transitionClaim(row, row.attempts < 4 ? "queued" : "rejected");
     return;
   }
-  if (!(await beforeSubmit(row, "submitting"))) return;
+  if (!(await transitionClaim(row, "submitting"))) return;
+  let submissionStarted = false;
   try {
     await transaction(async client => {
       // Keep policy stable from the final eligibility read through submission.
@@ -120,6 +122,7 @@ async function sendClaim(row: Outbound) {
 
       let providerId: string;
       try {
+        submissionStarted = true;
         providerId = await submitMail(mail, attachment);
       } catch (error) {
         const outcome = rejectedByProvider(error);
@@ -135,10 +138,9 @@ async function sendClaim(row: Outbound) {
       await finish(client, row, "accepted", providerId);
     });
   } catch {
-    // A connection loss may follow provider acceptance. The compare-and-set
-    // preserves a committed acknowledgement and never requeues this claim.
-    await database().query("update outbox set state='unknown' where id=$1 and attempts=$2 and state='submitting'",
-      [row.id, row.attempts]);
+    // Once submission starts, a connection loss may follow provider acceptance.
+    // The attempt and state guards preserve any committed outcome.
+    await transitionClaim(row, submissionStarted ? "unknown" : row.attempts < 4 ? "queued" : "rejected", "submitting");
   }
 }
 
