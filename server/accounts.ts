@@ -8,7 +8,7 @@ import { database, logActivity, one, transaction } from "./db";
 import { dispatch } from "./deliveries";
 import { HttpError } from "./http";
 import { composeMail, enqueue } from "./mail";
-import { canUseReservedRecovery } from "./recovery-browser";
+import { reservedRecoveryWorkspace } from "./recovery-browser";
 import { email, workspaceInput } from "./validation";
 
 export async function listWorkspaces(actor: Actor) {
@@ -18,7 +18,7 @@ export async function listWorkspaces(actor: Actor) {
     "from members m join workspaces w on w.id=m.workspace_id where m.uid=$1 and m.active order by w.name,w.id",
     [actor.uid, actor.email]);
   const workspaces = rows.map(({ id, name, role }) => ({ id, name, role }));
-  return { workspaces, recoveryEligible: rows.some(row => row.recovery_eligible) };
+  return { workspaces, recoveryWorkspaceId: rows.find(row => row.recovery_eligible)?.id };
 }
 
 export async function createWorkspace(actor: Actor, value: unknown) {
@@ -40,7 +40,31 @@ export async function createWorkspace(actor: Actor, value: unknown) {
 const resetBudgetPrefix = "reset-budget:";
 const resetAggregateLimit = 30;
 const publicResetLimit = 24;
-const resetAdmissions = { public: 0, verified: 0 };
+const workspaceResetReserve = 2;
+let publicResetAdmissions = 0;
+let verifiedAdmissionHeld = false;
+const verifiedResetRecipients = new Set<string>();
+const verifiedResetWaiters = new Set<() => void>();
+
+async function acquireVerifiedReset() {
+  if (!verifiedAdmissionHeld) {
+    verifiedAdmissionHeld = true;
+    return true;
+  }
+  if (verifiedResetWaiters.size >= 4) return false;
+  return new Promise<boolean>(resolve => {
+    const next = () => {
+      clearTimeout(timeout);
+      verifiedResetWaiters.delete(next);
+      resolve(true);
+    };
+    const timeout = setTimeout(() => {
+      verifiedResetWaiters.delete(next);
+      resolve(false);
+    }, 1200);
+    verifiedResetWaiters.add(next);
+  });
+}
 
 async function reserveAuthRequest(kind: "verify" | "reset", address: string, client: PoolClient | ReturnType<typeof database>) {
   const hash = createHmac("sha256", secret("auth-rate")).update(kind + ":" + address).digest("hex");
@@ -51,13 +75,24 @@ async function reserveAuthRequest(kind: "verify" | "reset", address: string, cli
   return row && { key: kind + ":" + hash + ":" + row.requested_at.getTime() };
 }
 
-async function reserveResetRequest(address: string, reserved: boolean) {
-  const lane = reserved ? "verified" : "public";
-  if (resetAdmissions[lane] >= (reserved ? 1 : 2)) return;
-  resetAdmissions[lane]++;
+async function reserveResetRequest(address: string, workspaceId?: string) {
+  const workspacePrefix = workspaceId
+    ? resetBudgetPrefix + createHmac("sha256", secret("auth-rate")).update(workspaceId).digest("hex") + ":"
+    : null;
+  if (workspaceId) {
+    if (verifiedResetRecipients.has(address)) return;
+    verifiedResetRecipients.add(address);
+    if (!await acquireVerifiedReset()) {
+      verifiedResetRecipients.delete(address);
+      return;
+    }
+  } else {
+    if (publicResetAdmissions >= 2) return;
+    publicResetAdmissions++;
+  }
   try {
     return await transaction(async client => {
-      if (reserved) {
+      if (workspaceId) {
         // Let a verified browser wait briefly for the shared budget. Public requests never queue for it.
         await client.query("set local lock_timeout = '1s'");
         await client.query("select pg_advisory_xact_lock(21576241, 1)");
@@ -66,22 +101,32 @@ async function reserveResetRequest(address: string, reserved: boolean) {
         if (!lock?.acquired) return;
       }
       await client.query("delete from auth_rates where requested_at<statement_timestamp()-interval '2 minutes'");
-      const usage = await one<{ aggregate: number }>(client,
-        "select count(*)::int as aggregate from auth_rates where starts_with(rate_key,$1)", [resetBudgetPrefix]);
-      if (usage!.aggregate >= (reserved ? resetAggregateLimit : publicResetLimit)) return;
+      const usage = await one<{ aggregate: number; workspace: number }>(client,
+        "select count(*)::int as aggregate, count(*) filter (where starts_with(rate_key,$2))::int as workspace " +
+        "from auth_rates where starts_with(rate_key,$1)", [resetBudgetPrefix,workspacePrefix]);
+      const needsReserve = usage!.aggregate >= publicResetLimit;
+      if (usage!.aggregate >= resetAggregateLimit ||
+          (needsReserve && (!workspacePrefix || usage!.workspace >= workspaceResetReserve))) return;
 
       const reservation = await reserveAuthRequest("reset", address, client);
       if (reservation) {
         await client.query("insert into auth_rates(rate_key,requested_at) values ($1,statement_timestamp())",
-          [resetBudgetPrefix + randomUUID()]);
+          [(needsReserve ? workspacePrefix! : resetBudgetPrefix) + randomUUID()]);
       }
       return reservation;
     });
   } catch (error) {
-    if (reserved && (error as { code?: string })?.code === "55P03") return;
+    if (workspaceId && (error as { code?: string })?.code === "55P03") return;
     throw error;
   } finally {
-    resetAdmissions[lane]--;
+    if (workspaceId) {
+      verifiedResetRecipients.delete(address);
+      const next = verifiedResetWaiters.values().next().value;
+      if (next) next();
+      else verifiedAdmissionHeld = false;
+    } else {
+      publicResetAdmissions--;
+    }
   }
 }
 
@@ -89,7 +134,7 @@ export async function sendAccountEmail(kind: "verify" | "reset", input: { actor:
   const target = "actor" in input ? input.actor.email : email.parse(input.email);
   if (("actor" in input && input.actor.verified) || !allowRecipient(target)) return { requested: true };
   const reservation = "actor" in input ? await reserveAuthRequest(kind, target, database()) :
-    await reserveResetRequest(target, canUseReservedRecovery(target, input.recoveryCookie));
+    await reserveResetRequest(target, reservedRecoveryWorkspace(target, input.recoveryCookie));
   if (!reservation) return { requested: true };
   const appOrigin = origin();
   const code = await managedAccountCode(kind, target);

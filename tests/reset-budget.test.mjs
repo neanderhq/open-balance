@@ -70,12 +70,17 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   let lockHeld = false;
   let beforeCheckout;
   let checkoutsToHold = 0;
+  const workspaceFor = device => {
+    const index = Number(device);
+    const group = Number.isNaN(index) || index < 4 ? 1 : index < 6 ? 2 : 3;
+    return `00000000-0000-4000-8000-00000000000${group}`;
+  };
   context.mock.method(Pool.prototype, "query", async (sql, [id, address]) => {
     assert.match(sql, /^select w\.id,w\.name,m\.role/);
     assert.match(sql, /w.created_at <= statement_timestamp\(\) - interval '7 days' and lower\(m.email\) = \$2/);
     assert.equal(address, "recovery-" + id + "@example.test");
     return { rows: id === "no-workspace" ? [] : [
-      { id: "fixture", name: "Fixture ledger", role: "owner", recovery_eligible: id !== "new" },
+      { id: workspaceFor(id), name: "Fixture ledger", role: "owner", recovery_eligible: id !== "new" },
     ] };
   });
   const checkout = context.mock.method(Pool.prototype, "connect", async () => {
@@ -88,7 +93,7 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
     let transactionRows;
     return {
       release() { assert.equal(inTransaction, false); },
-      async query(sql, [key] = []) {
+      async query(sql, [key, workspacePrefix] = []) {
         if (sql === "begin") {
           assert.equal(inTransaction, false);
           inTransaction = true;
@@ -115,7 +120,9 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
               if (requestedAt < now - 120_000) transactionRows.delete(rateKey);
             }
           } else if (sql.startsWith("select count(*)")) {
-            return { rows: [{ aggregate: [...transactionRows.keys()].filter(value => value.startsWith(key)).length }] };
+            const keys = [...transactionRows.keys()];
+            return { rows: [{ aggregate: keys.filter(value => value.startsWith(key)).length,
+              workspace: workspacePrefix ? keys.filter(value => value.startsWith(workspacePrefix)).length : 0 }] };
           } else if (sql.startsWith("insert into auth_rates")) {
             inserts++;
             if (sql.includes("on conflict")) {
@@ -158,7 +165,7 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
     }), { params: Promise.resolve({ segments: ["workspaces"] }) });
     assert.equal(response.status, 200);
     const { workspaces } = await response.json();
-    assert.deepEqual(workspaces, device === "no-workspace" ? [] : [{ id: "fixture", name: "Fixture ledger", role: "owner" }]);
+    assert.deepEqual(workspaces, device === "no-workspace" ? [] : [{ id: workspaceFor(device), name: "Fixture ledger", role: "owner" }]);
     return response.headers.get("set-cookie");
   }
 
@@ -203,7 +210,7 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   assert.equal(await recoveryCookie("new"), null);
   await reset("recovery-new@example.test");
   assert.equal(calls.length, 24);
-  const browserProofs = await Promise.all(Array.from({ length: 7 }, (_, index) => recoveryCookie(index)));
+  const browserProofs = await Promise.all(Array.from({ length: 8 }, (_, index) => recoveryCookie(index)));
   assert.match(browserProofs[0], /Path=\/api\/app; HttpOnly; SameSite=Strict; Secure$/);
   const cookies = browserProofs.map(proof => proof.split(";", 1)[0]);
   await reset("unrelated@example.test", cookies[0]);
@@ -213,8 +220,9 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   const shared = (await recoveryCookie(1, cookies[0])).split(";", 1)[0];
   await reset("recovery-0@example.test", shared);
   await reset("recovery-1@example.test", shared);
-  for (let index = 2; index < 6; index++) await reset(`recovery-${index}@example.test`, cookies[index]);
-  await reset("recovery-6@example.test", cookies[6]);
+  for (let index = 2; index < 4; index++) await reset(`recovery-${index}@example.test`, cookies[index]);
+  assert.equal(calls.length, 26, "one workspace cannot use another workspace's reserve");
+  for (let index = 4; index < 8; index++) await reset(`recovery-${index}@example.test`, cookies[index]);
   assert.equal(calls.length, 30);
   assert.equal(rows.size, 60);
 
@@ -263,4 +271,29 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
     unblockPublic.resolve();
     await Promise.all(publicRequests);
   }
+
+  const holdVerified = Promise.withResolvers();
+  beforeCheckout = holdVerified;
+  checkoutsToHold = 1;
+  const checkedOut = checkout.mock.callCount();
+  const firstEmail = "recovery-overlap-first@example.test", secondEmail = "recovery-overlap-second@example.test";
+  const firstProof = (await recoveryCookie("overlap-first")).split(";", 1)[0];
+  const secondProof = (await recoveryCookie("overlap-second")).split(";", 1)[0];
+  const first = reset(firstEmail, firstProof);
+  let second;
+  try {
+    for (let tries = 0; checkout.mock.callCount() === checkedOut && tries < 30; tries++) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(checkout.mock.callCount(), checkedOut + 1);
+    await reset(firstEmail, firstProof);
+    second = reset(secondEmail, secondProof);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(checkout.mock.callCount(), checkedOut + 1, "a duplicate and a queued recipient never open another connection early");
+  } finally {
+    beforeCheckout = undefined;
+    holdVerified.resolve();
+    await Promise.all([first, second]);
+  }
+  assert.deepEqual(calls.slice(-2).map(call => call.email), [firstEmail, secondEmail]);
 });
