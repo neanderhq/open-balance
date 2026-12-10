@@ -145,6 +145,19 @@ export async function acceptInvite(actor: Actor, value: unknown) {
   });
 }
 
+export async function revokeInvite(actor: Actor, workspaceId: string, inviteId: string) {
+  await transaction(async client => {
+    await access(client, actor, workspaceId, true, true);
+    const revoked = await one(client,
+      "update invites set revoked_at=now() where workspace_id=$1 and id=$2 " +
+      "and used_at is null and revoked_at is null and expires_at>now() returning id", [workspaceId, inviteId]);
+    if (!revoked) throw new HttpError(404, "This invitation is unavailable.");
+    await client.query("update outbox set state='cancelled' where workspace_id=$1 and invite_id=$2 " +
+      "and state in ('queued','processing','rejected')", [workspaceId, inviteId]);
+  });
+  return { revoked: true };
+}
+
 export async function team(client: PoolClient, workspaceId: string) {
   const members = await client.query("select uid,email,role from members where workspace_id=$1 and active order by role desc,email", [workspaceId]);
   const invites = await client.query("select i.id,i.email,i.expires_at,o.state from invites i join outbox o on i.id=o.invite_id " +
