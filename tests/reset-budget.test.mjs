@@ -102,6 +102,10 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
           if (sql === "commit" && locked) rows = transactionRows;
           inTransaction = false;
           if (locked) lockHeld = false;
+        } else if (sql.startsWith("select m.uid from members")) {
+          assert.ok(inTransaction && !locked);
+          assert.match(sql, /m.active[\s\S]+for share of m$/);
+          return {rows:[{uid:"fixture-member"}]};
         } else if (/^select pg_(?:try_)?advisory_xact_lock\(/.test(sql)) {
           assert.ok(inTransaction && !locked);
           if (lockHeld) {
@@ -196,6 +200,27 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   await Promise.all(held);
   lockHeld = false;
   assert.equal(calls.length, 1, "Another instance holding the lock leaves the provider budget untouched");
+
+  const beforeContended = calls.length;
+  const contended = ["public-overlap-first@example.test","public-overlap-second@example.test"];
+  const beforeCheckoutCount = checkout.mock.callCount();
+  lockHeld = true;
+  try {
+    const requests = contended.map(email=>reset(email));
+    for (let turn=0;turn<30&&checkout.mock.callCount()<beforeCheckoutCount+2;turn++) {
+      await new Promise(resolve=>setImmediate(resolve));
+    }
+    assert.equal(checkout.mock.callCount(),beforeCheckoutCount+2);
+    assert.equal(calls.length,beforeContended);
+    lockHeld=false;
+    await Promise.all(requests);
+    assert.deepEqual(calls.slice(beforeContended).map(call=>call.email).sort(),contended);
+    // Keep the rest of this fixture's counters aligned with the initial reservation.
+    const added=[...rows.keys()].slice(2);
+    for(const key of added)rows.delete(key);
+    calls.length=beforeContended;
+    inserts-=added.length;
+  } finally { lockHeld=false; }
 
   for (let index = 0; index < 34; index++) await reset(`person-${index}@example.test`);
   assert.equal(calls.length, 24);

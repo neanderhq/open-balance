@@ -574,7 +574,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       const resetFixture=databaseUrl ? new pg.Client({connectionString:databaseUrl}) : undefined;
       const reservedPrefix="reset-budget:browser-fixture:"+randomUUID()+":";
       if(resetFixture) await resetFixture.connect();
-      let reset;
+      let reset, recoveryProofCookie;
       try {
         const attempts=protocol.accountRequests.length;
         if (resetFixture) {
@@ -614,6 +614,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
           assert.equal((await openWorkspaces(financeToken)).status(),200);
           const recognized=(await freshContext.cookies(origin+"/api/app/reset")).find(cookie=>cookie.name==="open_balance_recovery");
           assert.ok(recognized?.httpOnly,"the browser has a private recovery proof");
+          recoveryProofCookie=`${recognized.name}=${recognized.value}`;
           assert.equal(recognized.value.split("~").length,2,"both established accounts retain their proof in the same browser");
           await resetFixture.query("BEGIN");
           let verifiedReset;
@@ -749,6 +750,30 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       const member=team.members.find(row=>row.email===financeEmail);
       assert.equal((await call(workspace+"/team/"+member.uid,refreshedOwner,"DELETE")).status,200);
       assert.equal((await call(invoiceUrl+"/pdf",financeToken)).status,404);
+      if(databaseUrl&&recoveryProofCookie){
+        const fixtureDb=new pg.Client({connectionString:databaseUrl});
+        await fixtureDb.connect();
+        const prefix="reset-budget:removed-member-fixture:"+randomUUID()+":";
+        try{
+          await fixtureDb.query("UPDATE auth_rates SET requested_at=statement_timestamp()-interval '3 minutes'");
+          await fixtureDb.query(`INSERT INTO auth_rates(rate_key,requested_at)
+            SELECT $1 || tick, statement_timestamp() FROM generate_series(1,24) tick`,[prefix]);
+          const since=protocol.accountRequests.length;
+          const fromProof=email=>fetch(origin+"/api/app/reset",{
+            method:"POST",headers:{"content-type":"application/json",cookie:recoveryProofCookie},body:JSON.stringify({email}),
+          });
+          assert.deepEqual(await (await fromProof(financeEmail)).json(),{requested:true});
+          assert.equal(protocol.accountRequests.length,since);
+          assert.deepEqual(await (await fromProof(ownerEmail)).json(),{requested:true});
+          assert.deepEqual(protocol.accountRequests.slice(since),[{purpose:"reset",email:ownerEmail}]);
+          await fixtureDb.query("DELETE FROM auth_rates WHERE starts_with(rate_key,$1)",[prefix]);
+          assert.deepEqual(await (await fromProof(financeEmail)).json(),{requested:true});
+          assert.deepEqual(protocol.accountRequests.slice(since+1),[{purpose:"reset",email:financeEmail}]);
+        }finally{
+          try{await fixtureDb.query("DELETE FROM auth_rates WHERE starts_with(rate_key,$1)",[prefix]);}
+          finally{await fixtureDb.end();}
+        }
+      }
       assert.deepEqual(errors,[]);
       await saveEmailCaptures(browser,protocol.messages,origin,email,stressed);
     } catch (error) {

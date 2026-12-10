@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { managedAccountCode } from "./account-links";
 import { access, type Actor } from "./auth";
@@ -42,6 +43,9 @@ const resetAggregateLimit = 30;
 const publicResetLimit = 24;
 const workspaceResetReserve = 2;
 const maxVerifiedRequestsPerWorkspace = 2;
+const publicResetRetryDelays = [30, 75, 150, 200];
+const resetBudgetBusy = Symbol("reset budget busy");
+const staleRecoveryProof = Symbol("stale recovery proof");
 let publicResetAdmissions = 0;
 let verifiedAdmissionHeld = false;
 const verifiedResetRecipients = new Set<string>();
@@ -85,9 +89,6 @@ async function reserveAuthRequest(kind: "verify" | "reset", address: string, cli
 }
 
 async function reserveResetRequest(address: string, workspaceId?: string) {
-  const workspacePrefix = workspaceId
-    ? resetBudgetPrefix + createHmac("sha256", secret("auth-rate")).update(workspaceId).digest("hex") + ":"
-    : null;
   if (workspaceId) {
     const workspaceRequests = verifiedWorkspaceRequests.get(workspaceId) ?? 0;
     if (workspaceRequests >= maxVerifiedRequestsPerWorkspace || verifiedResetRecipients.has(address)) return;
@@ -102,14 +103,20 @@ async function reserveResetRequest(address: string, workspaceId?: string) {
     publicResetAdmissions++;
   }
   try {
-    return await transaction(async client => {
+    const reserve = () => transaction(async client => {
+      let workspacePrefix: string | null = null;
       if (workspaceId) {
-        // Let a verified browser wait briefly for the shared budget. Public requests never queue for it.
         await client.query("set local lock_timeout = '1s'");
+        const membership = await one(client,
+          "select m.uid from members m join workspaces w on w.id=m.workspace_id " +
+          "where m.workspace_id=$1 and lower(m.email)=$2 and m.active " +
+          "and w.created_at<=statement_timestamp()-interval '7 days' limit 1 for share of m", [workspaceId,address]);
+        if (!membership) return staleRecoveryProof;
+        workspacePrefix = resetBudgetPrefix + createHmac("sha256", secret("auth-rate")).update(workspaceId).digest("hex") + ":";
         await client.query("select pg_advisory_xact_lock(21576241, 1)");
       } else {
         const lock = await one<{ acquired: boolean }>(client, "select pg_try_advisory_xact_lock(21576241, 1) as acquired");
-        if (!lock?.acquired) return;
+        if (!lock?.acquired) return resetBudgetBusy;
       }
       await client.query("delete from auth_rates where requested_at<statement_timestamp()-interval '2 minutes'");
       const usage = await one<{ aggregate: number; workspace: number }>(client,
@@ -126,6 +133,14 @@ async function reserveResetRequest(address: string, workspaceId?: string) {
       }
       return reservation;
     });
+    let reservation = await reserve();
+    for (const retryDelay of publicResetRetryDelays) {
+      if (reservation !== resetBudgetBusy) break;
+      // A retry starts a new transaction after the delay, leaving the connection free.
+      await delay(retryDelay);
+      reservation = await reserve();
+    }
+    return reservation === resetBudgetBusy ? undefined : reservation;
   } catch (error) {
     if (workspaceId && (error as { code?: string })?.code === "55P03") return;
     throw error;
@@ -144,9 +159,10 @@ async function reserveResetRequest(address: string, workspaceId?: string) {
 export async function sendAccountEmail(kind: "verify" | "reset", input: { actor: Actor } | { email: unknown; recoveryCookie?: string | null }) {
   const target = "actor" in input ? input.actor.email : email.parse(input.email);
   if (("actor" in input && input.actor.verified) || !allowRecipient(target)) return { requested: true };
-  const reservation = "actor" in input ? await reserveAuthRequest(kind, target, database()) :
+  let reservation = "actor" in input ? await reserveAuthRequest(kind, target, database()) :
     await reserveResetRequest(target, reservedRecoveryWorkspace(target, input.recoveryCookie));
-  if (!reservation) return { requested: true };
+  if (reservation === staleRecoveryProof) reservation = await reserveResetRequest(target);
+  if (!reservation || reservation === staleRecoveryProof) return { requested: true };
   const appOrigin = origin();
   const code = await managedAccountCode(kind, target);
   if (code === null) return { requested: true };
