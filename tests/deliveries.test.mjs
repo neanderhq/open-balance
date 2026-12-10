@@ -61,6 +61,7 @@ async function mockClaimedReminder(context) {
 
   context.mock.method(pg.Pool.prototype, "query", async (sql, args) => {
     if (sql.startsWith("with candidate")) {
+      if (row.state !== "queued") return { rows: [] };
       row.state = "processing";
       return { rows: [{ ...row }] };
     }
@@ -140,6 +141,44 @@ test("a failed reminder workspace lock requeues the claim before SES submission"
   assert.deepEqual(locks, ["submitting"]);
   assert.equal(row.state, "queued");
   assert.equal(send.mock.callCount(), 0);
+});
+
+test("a reminder already accepted by SES is held when its database write fails", async context => {
+  const { row, snapshot } = await mockClaimedReminder(context);
+  const send = context.mock.method(SESv2Client.prototype, "send", async () => ({ MessageId: "accepted-fixture" }));
+  const events = [];
+  const transaction = context.mock.method(pg.Pool.prototype, "connect", async () => ({
+    release() {},
+    async query(sql, args) {
+      if (sql === "begin" || sql.startsWith("set local")) return;
+      if (sql === "rollback") {
+        events.push("rolled back");
+        return;
+      }
+      if (sql === "select id from workspaces where id=$1 for share") return { rows: [{ id: row.workspace_id }] };
+      if (sql.startsWith("select sent_at from invoices")) return { rows: [{ sent_at: new Date() }] };
+      if (sql.startsWith("select i.snapshot")) {
+        return { rows: [{ snapshot, sent_at: new Date(), paid: false, reminders_enabled: true, reminder_days: [3] }] };
+      }
+      if (sql.startsWith("select state,attempts")) {
+        return { rows: [{ state: row.state, attempts: row.attempts, valid: true }] };
+      }
+      assert.match(sql, /^update outbox set state=\$2,provider_id/);
+      assert.deepEqual(args, [row.id, "accepted", "accepted-fixture"]);
+      events.push("acceptance write failed");
+      throw new Error("Controlled persistence failure before acceptance is saved");
+    },
+  }));
+
+  await dispatch(row.id);
+  assert.deepEqual(events, ["acceptance write failed", "rolled back"]);
+  assert.equal(row.state, "unknown");
+  assert.equal(send.mock.callCount(), 1);
+
+  await dispatch(row.id);
+  assert.equal(row.state, "unknown");
+  assert.equal(transaction.mock.callCount(), 1);
+  assert.equal(send.mock.callCount(), 1);
 });
 
 test("a reminder pause waits for the submission transaction to commit", async context => {
