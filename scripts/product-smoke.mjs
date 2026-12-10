@@ -615,7 +615,27 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
           const recognized=(await freshContext.cookies(origin+"/api/app/reset")).find(cookie=>cookie.name==="open_balance_recovery");
           assert.ok(recognized?.httpOnly,"the browser has a private recovery proof");
           assert.equal(recognized.value.split("~").length,2,"both established accounts retain their proof in the same browser");
-          assert.deepEqual(await (await resetInBrowser(financeEmail)).json(),{requested:true});
+          await resetFixture.query("BEGIN");
+          let verifiedReset;
+          try {
+            await resetFixture.query("SELECT pg_advisory_xact_lock(21576241, 1)");
+            verifiedReset=resetInBrowser(financeEmail);
+            const ordinaryRequests=[ownerEmail,financeEmail].map(email=>call("/reset",undefined,"POST",{email}));
+            let waiting=false;
+            for(let attempt=0;attempt<30&&!waiting;attempt++) {
+              const {rows:[lock]}=await resetFixture.query(`SELECT EXISTS (
+                SELECT FROM pg_locks WHERE locktype='advisory' AND classid=21576241 AND objid=1 AND NOT granted
+              ) AS waiting`);
+              waiting=lock.waiting;
+              if(!waiting)await delay(20);
+            }
+            assert.ok(waiting,"the verified reset waits for the shared budget");
+            for(const response of await Promise.all(ordinaryRequests)) assert.deepEqual(await response.json(),{requested:true});
+            assert.equal(protocol.accountRequests.length,attempts);
+          } finally {
+            await resetFixture.query("ROLLBACK");
+          }
+          assert.deepEqual(await (await verifiedReset).json(),{requested:true});
           assert.equal(protocol.accountRequests.length,attempts+1);
         }
         await fresh.goto(origin);

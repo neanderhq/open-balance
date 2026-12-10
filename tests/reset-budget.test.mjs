@@ -69,6 +69,7 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   let failSharedInsert = false;
   let lockHeld = false;
   let beforeCheckout;
+  let checkoutsToHold = 0;
   context.mock.method(Pool.prototype, "query", async (sql, [id, address]) => {
     assert.match(sql, /^select w\.id,w\.name,m\.role/);
     assert.match(sql, /w.created_at <= statement_timestamp\(\) - interval '7 days' and lower\(m.email\) = \$2/);
@@ -78,7 +79,10 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
     ] };
   });
   const checkout = context.mock.method(Pool.prototype, "connect", async () => {
-    if (beforeCheckout) await beforeCheckout.promise;
+    if (beforeCheckout && checkoutsToHold > 0) {
+      checkoutsToHold--;
+      await beforeCheckout.promise;
+    }
     let inTransaction = false;
     let locked = false;
     let transactionRows;
@@ -93,9 +97,12 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
           if (sql === "commit" && locked) rows = transactionRows;
           inTransaction = false;
           if (locked) lockHeld = false;
-        } else if (sql.startsWith("select pg_try_advisory_xact_lock(")) {
+        } else if (/^select pg_(?:try_)?advisory_xact_lock\(/.test(sql)) {
           assert.ok(inTransaction && !locked);
-          if (lockHeld) return { rows: [{ acquired: false }] };
+          if (lockHeld) {
+            if (sql.startsWith("select pg_try_")) return { rows: [{ acquired: false }] };
+            throw Object.assign(new Error("Fixture lock timeout"), { code: "55P03" });
+          }
           lockHeld = true;
           locked = true;
           transactionRows = new Map(rows);
@@ -163,6 +170,7 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
 
   const resumeCheckout = Promise.withResolvers();
   beforeCheckout = resumeCheckout;
+  checkoutsToHold = 2;
   const startCheckouts = checkout.mock.callCount();
   const held = ['waiting-first', 'waiting-second'].map(name => reset(name + '@example.test'));
   try {
@@ -230,4 +238,29 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   await reset(retryRecipient);
   assert.equal(rows.size, committedRows.size + 2, "the retry commits both reservations");
   assert.deepEqual(calls.slice(providerCalls), [{ kind: "reset", email: retryRecipient }]);
+
+  const verifiedCookie = (await recoveryCookie("verified-lane")).split(";", 1)[0];
+  const recoveryAddress = "recovery-verified-lane@example.test";
+  lockHeld = true;
+  await reset(recoveryAddress, verifiedCookie);
+  lockHeld = false;
+  assert.equal(calls.length, providerCalls + 1, "a lock timeout consumes no quota or verified admission slot");
+
+  const unblockPublic = Promise.withResolvers();
+  beforeCheckout = unblockPublic;
+  checkoutsToHold = 2;
+  const startingCheckouts = checkout.mock.callCount();
+  const publicRequests = [reset("held-public-one@example.test"), reset("held-public-two@example.test")];
+  try {
+    for (let tries = 0; checkout.mock.callCount() < startingCheckouts + 2 && tries < 30; tries++) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(checkout.mock.callCount(), startingCheckouts + 2);
+    await reset(recoveryAddress, verifiedCookie);
+    assert.deepEqual(calls.at(-1), { kind: "reset", email: recoveryAddress });
+  } finally {
+    beforeCheckout = undefined;
+    unblockPublic.resolve();
+    await Promise.all(publicRequests);
+  }
 });

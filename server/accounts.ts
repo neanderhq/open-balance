@@ -40,8 +40,7 @@ export async function createWorkspace(actor: Actor, value: unknown) {
 const resetBudgetPrefix = "reset-budget:";
 const resetAggregateLimit = 30;
 const publicResetLimit = 24;
-const pendingResetLimit = 2;
-let pendingResetAdmissions = 0;
+const resetAdmissions = { public: 0, verified: 0 };
 
 async function reserveAuthRequest(kind: "verify" | "reset", address: string, client: PoolClient | ReturnType<typeof database>) {
   const hash = createHmac("sha256", secret("auth-rate")).update(kind + ":" + address).digest("hex");
@@ -53,13 +52,19 @@ async function reserveAuthRequest(kind: "verify" | "reset", address: string, cli
 }
 
 async function reserveResetRequest(address: string, reserved: boolean) {
-  if (pendingResetAdmissions >= pendingResetLimit) return;
-  pendingResetAdmissions++;
+  const lane = reserved ? "verified" : "public";
+  if (resetAdmissions[lane] >= (reserved ? 1 : 2)) return;
+  resetAdmissions[lane]++;
   try {
     return await transaction(async client => {
-      // Protect the shared budget without holding a connection while another instance has the lock.
-      const lock = await one<{ acquired: boolean }>(client, "select pg_try_advisory_xact_lock(21576241, 1) as acquired");
-      if (!lock?.acquired) return;
+      if (reserved) {
+        // Let a verified browser wait briefly for the shared budget. Public requests never queue for it.
+        await client.query("set local lock_timeout = '1s'");
+        await client.query("select pg_advisory_xact_lock(21576241, 1)");
+      } else {
+        const lock = await one<{ acquired: boolean }>(client, "select pg_try_advisory_xact_lock(21576241, 1) as acquired");
+        if (!lock?.acquired) return;
+      }
       await client.query("delete from auth_rates where requested_at<statement_timestamp()-interval '2 minutes'");
       const usage = await one<{ aggregate: number }>(client,
         "select count(*)::int as aggregate from auth_rates where starts_with(rate_key,$1)", [resetBudgetPrefix]);
@@ -72,8 +77,11 @@ async function reserveResetRequest(address: string, reserved: boolean) {
       }
       return reservation;
     });
+  } catch (error) {
+    if (reserved && (error as { code?: string })?.code === "55P03") return;
+    throw error;
   } finally {
-    pendingResetAdmissions--;
+    resetAdmissions[lane]--;
   }
 }
 
