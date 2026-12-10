@@ -578,6 +578,21 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       try {
         const attempts=protocol.accountRequests.length;
         if (resetFixture) {
+          const openWorkspaces=token=>freshContext.request.get(origin+"/api/app/workspaces",{headers:{authorization:"Bearer "+token}});
+          const resetInBrowser=email=>freshContext.request.post(origin+"/api/app/reset",{data:{email},timeout:2500});
+          await resetFixture.query("BEGIN");
+          await resetFixture.query("SELECT pg_advisory_xact_lock(21576241, 1)");
+          try {
+            const [dashboard,...deferred]=await Promise.all([
+              openWorkspaces(ownerToken),
+              ...[ownerEmail,financeEmail,outsiderEmail].map(resetInBrowser),
+            ]);
+            assert.equal(dashboard.status(),200);
+            for (const result of deferred) assert.deepEqual(await result.json(),{requested:true});
+            assert.equal(protocol.accountRequests.length,attempts);
+          } finally {
+            await resetFixture.query("ROLLBACK");
+          }
           const ownerWorkspace=membership.workspaces[0].id;
           await resetFixture.query("UPDATE workspaces SET created_at=statement_timestamp()-interval '8 days' WHERE id=$1",[ownerWorkspace]);
           // The isolated fixture already exercised password reset for the second account earlier.
@@ -590,9 +605,9 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
           const ordinary=await call("/reset",undefined,"POST",{email:ownerEmail});
           assert.deepEqual(await ordinary.json(),{requested:true});
           assert.equal(protocol.accountRequests.length,attempts);
-          const openWorkspaces=token=>freshContext.request.get(origin+"/api/app/workspaces",{headers:{authorization:"Bearer "+token}});
-          const resetInBrowser=email=>freshContext.request.post(origin+"/api/app/reset",{data:{email}});
-          assert.equal((await openWorkspaces(outsider)).headers()["set-cookie"],undefined);
+          const newAccount=await openWorkspaces(outsider);
+          assert.equal(newAccount.status(),200);
+          assert.equal(newAccount.headers()["set-cookie"],undefined);
           assert.deepEqual(await (await resetInBrowser(outsiderEmail)).json(),{requested:true});
           assert.equal(protocol.accountRequests.length,attempts);
           assert.equal((await openWorkspaces(ownerToken)).status(),200);

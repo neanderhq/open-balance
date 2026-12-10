@@ -40,6 +40,8 @@ export async function createWorkspace(actor: Actor, value: unknown) {
 const resetBudgetPrefix = "reset-budget:";
 const resetAggregateLimit = 30;
 const publicResetLimit = 24;
+const pendingResetLimit = 2;
+let pendingResetAdmissions = 0;
 
 async function reserveAuthRequest(kind: "verify" | "reset", address: string, client: PoolClient | ReturnType<typeof database>) {
   const hash = createHmac("sha256", secret("auth-rate")).update(kind + ":" + address).digest("hex");
@@ -51,21 +53,28 @@ async function reserveAuthRequest(kind: "verify" | "reset", address: string, cli
 }
 
 async function reserveResetRequest(address: string, reserved: boolean) {
-  return await transaction(async client => {
-    // Serialize both reservations across app instances. A cooldown hit leaves the shared budget available.
-    await client.query("select pg_advisory_xact_lock(21576241, 1)");
-    await client.query("delete from auth_rates where requested_at<statement_timestamp()-interval '2 minutes'");
-    const usage = await one<{ aggregate: number }>(client,
-      "select count(*)::int as aggregate from auth_rates where starts_with(rate_key,$1)", [resetBudgetPrefix]);
-    if (usage!.aggregate >= (reserved ? resetAggregateLimit : publicResetLimit)) return;
+  if (pendingResetAdmissions >= pendingResetLimit) return;
+  pendingResetAdmissions++;
+  try {
+    return await transaction(async client => {
+      // Protect the shared budget without holding a connection while another instance has the lock.
+      const lock = await one<{ acquired: boolean }>(client, "select pg_try_advisory_xact_lock(21576241, 1) as acquired");
+      if (!lock?.acquired) return;
+      await client.query("delete from auth_rates where requested_at<statement_timestamp()-interval '2 minutes'");
+      const usage = await one<{ aggregate: number }>(client,
+        "select count(*)::int as aggregate from auth_rates where starts_with(rate_key,$1)", [resetBudgetPrefix]);
+      if (usage!.aggregate >= (reserved ? resetAggregateLimit : publicResetLimit)) return;
 
-    const reservation = await reserveAuthRequest("reset", address, client);
-    if (reservation) {
-      await client.query("insert into auth_rates(rate_key,requested_at) values ($1,statement_timestamp())",
-        [resetBudgetPrefix + randomUUID()]);
-    }
-    return reservation;
-  });
+      const reservation = await reserveAuthRequest("reset", address, client);
+      if (reservation) {
+        await client.query("insert into auth_rates(rate_key,requested_at) values ($1,statement_timestamp())",
+          [resetBudgetPrefix + randomUUID()]);
+      }
+      return reservation;
+    });
+  } finally {
+    pendingResetAdmissions--;
+  }
 }
 
 export async function sendAccountEmail(kind: "verify" | "reset", input: { actor: Actor } | { email: unknown; recoveryCookie?: string | null }) {

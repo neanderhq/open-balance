@@ -67,9 +67,8 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   let rows = new Map();
   const sharedInsertError = new Error("Injected shared-budget insert failure");
   let failSharedInsert = false;
-  let lockTail = Promise.resolve();
-  let activeTransactions = 0;
-  let maxActive = 0;
+  let lockHeld = false;
+  let beforeCheckout;
   context.mock.method(Pool.prototype, "query", async (sql, [id, address]) => {
     assert.match(sql, /^select w\.id,w\.name,m\.role/);
     assert.match(sql, /w.created_at <= statement_timestamp\(\) - interval '7 days' and lower\(m.email\) = \$2/);
@@ -78,31 +77,29 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
       { id: "fixture", name: "Fixture ledger", role: "owner", recovery_eligible: id !== "new" },
     ] };
   });
-  context.mock.method(Pool.prototype, "connect", async () => {
+  const checkout = context.mock.method(Pool.prototype, "connect", async () => {
+    if (beforeCheckout) await beforeCheckout.promise;
     let inTransaction = false;
     let locked = false;
     let transactionRows;
-    let unlock;
     return {
       release() { assert.equal(inTransaction, false); },
       async query(sql, [key] = []) {
         if (sql === "begin") {
           assert.equal(inTransaction, false);
           inTransaction = true;
-          maxActive = Math.max(maxActive, ++activeTransactions);
         } else if (sql === "commit" || sql === "rollback") {
           assert.equal(inTransaction, true);
           if (sql === "commit" && locked) rows = transactionRows;
           inTransaction = false;
-          activeTransactions--;
-          unlock?.();
-        } else if (sql.startsWith("select pg_advisory_xact_lock(")) {
+          if (locked) lockHeld = false;
+        } else if (sql.startsWith("select pg_try_advisory_xact_lock(")) {
           assert.ok(inTransaction && !locked);
-          const previous = lockTail;
-          lockTail = new Promise(resolve => { unlock = resolve; });
-          await previous;
+          if (lockHeld) return { rows: [{ acquired: false }] };
+          lockHeld = true;
           locked = true;
           transactionRows = new Map(rows);
+          return { rows: [{ acquired: true }] };
         } else if (!sql.startsWith("set local ")) {
           assert.ok(inTransaction && locked, "admission must use the locked transaction");
           if (sql.startsWith("delete from auth_rates")) {
@@ -164,8 +161,28 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   assert.equal(calls.length, 1);
   assert.equal(rows.size, 2, "a cooldown hit consumes no shared slot");
 
-  await Promise.all(Array.from({ length: 34 }, (_, index) => reset(`person-${index}@example.test`)));
-  assert.ok(maxActive > 1);
+  const resumeCheckout = Promise.withResolvers();
+  beforeCheckout = resumeCheckout;
+  const startCheckouts = checkout.mock.callCount();
+  const held = ['waiting-first', 'waiting-second'].map(name => reset(name + '@example.test'));
+  try {
+    for (let tries = 0; checkout.mock.callCount() < startCheckouts + 2 && tries < 30; tries++) {
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    assert.equal(checkout.mock.callCount(), startCheckouts + 2);
+    await Promise.all(['waiting-third', 'waiting-fourth'].map(name => reset(name + '@example.test')));
+    assert.equal(checkout.mock.callCount(), startCheckouts + 2);
+    assert.ok(await recoveryCookie("unrelated-workspace-owner"));
+    lockHeld = true;
+  } finally {
+    beforeCheckout = undefined;
+    resumeCheckout.resolve();
+  }
+  await Promise.all(held);
+  lockHeld = false;
+  assert.equal(calls.length, 1, "Another instance holding the lock leaves the provider budget untouched");
+
+  for (let index = 0; index < 34; index++) await reset(`person-${index}@example.test`);
   assert.equal(calls.length, 24);
   assert.equal(rows.size, 48);
   assert.equal(inserts, 49, "requests over the public limit never reach the recipient insert");
@@ -188,7 +205,7 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   const shared = (await recoveryCookie(1, cookies[0])).split(";", 1)[0];
   await reset("recovery-0@example.test", shared);
   await reset("recovery-1@example.test", shared);
-  await Promise.all(cookies.slice(2, 6).map((cookie, index) => reset(`recovery-${index + 2}@example.test`, cookie)));
+  for (let index = 2; index < 6; index++) await reset(`recovery-${index}@example.test`, cookies[index]);
   await reset("recovery-6@example.test", cookies[6]);
   assert.equal(calls.length, 30);
   assert.equal(rows.size, 60);
