@@ -56,37 +56,37 @@ export function InvoiceForm({ customers, invoice, onCustomer, onSave, onCancel }
     <div className="grid gap-4 sm:grid-cols-2">
       <Labeled label="Customer" hint={selected ? "Billing contact: " + selected.billing_email : undefined} required>{(id, description) =>
         <Select value={customerId} onValueChange={setCustomerId}>
-          <SelectTrigger id={id} title={selected?.name} aria-describedby={description} className="min-h-11 w-full"><SelectValue placeholder="Select a customer" /></SelectTrigger>
+          <SelectTrigger id={id} title={selected?.name} aria-describedby={description} className="max-md:min-h-11 w-full"><SelectValue placeholder="Select a customer" /></SelectTrigger>
           <SelectContent>{customers.map(customer => <SelectItem key={customer.id} value={customer.id}>{customer.name}</SelectItem>)}</SelectContent>
         </Select>}
       </Labeled>
-      {onCustomer && <div className="flex items-end"><Button type="button" onClick={onCustomer} variant="outline" className="min-h-11"><Plus aria-hidden="true" /> Add customer</Button></div>}
-      <Labeled label="Issue date" required>{id => <Input id={id} required type="date" value={issueDate} onChange={e => setIssueDate(e.target.value)} className="min-h-11" />}</Labeled>
-      <Labeled label="Due date" required>{id => <Input id={id} required type="date" min={issueDate} value={dueDate} onChange={e => setDueDate(e.target.value)} className="min-h-11" />}</Labeled>
+      {onCustomer && <div className="flex items-end"><Button type="button" onClick={onCustomer} variant="outline" className="max-md:min-h-11"><Plus aria-hidden="true" /> Add customer</Button></div>}
+      <Labeled label="Issue date" required>{id => <Input id={id} required type="date" value={issueDate} onChange={e => setIssueDate(e.target.value)} className="max-md:min-h-11" />}</Labeled>
+      <Labeled label="Due date" required>{id => <Input id={id} required type="date" min={issueDate} value={dueDate} onChange={e => setDueDate(e.target.value)} className="max-md:min-h-11" />}</Labeled>
       <Labeled label="Currency" required>{id => <Select value={currency} onValueChange={value => setCurrency(value as Currency)}>
-        <SelectTrigger id={id} className="min-h-11 w-full"><SelectValue /></SelectTrigger>
+        <SelectTrigger id={id} className="max-md:min-h-11 w-full"><SelectValue /></SelectTrigger>
         <SelectContent>{Object.keys(currencies).map(code => <SelectItem key={code} value={code}>{code}</SelectItem>)}</SelectContent>
       </Select>}</Labeled>
     </div>
     <fieldset className="rounded-lg border p-3 sm:p-4">
       <legend className="px-1 font-semibold">Line items</legend>
       <div className="space-y-4">
-        {lines.map((line,index) => <div key={line.id} className="grid min-w-0 grid-cols-2 gap-3 border-b pb-4 last:border-b-0 last:pb-0 sm:grid-cols-[minmax(8rem,1fr)_6rem_8rem_2.75rem]">
+        {lines.map((line,index) => <div key={line.id} className="grid min-w-0 grid-cols-2 gap-3 border-b pb-4 last:border-b-0 last:pb-0 sm:grid-cols-[minmax(8rem,1fr)_7rem_8rem_2.75rem]">
           <div className="col-span-2 sm:col-span-1">
-            <Labeled label={"Description " + (index + 1)} required>{id => <Input id={id} required className="min-h-11" maxLength={200} value={line.description}
+            <Labeled label={"Description " + (index + 1)} required>{id => <Input id={id} required className="max-md:min-h-11" maxLength={200} value={line.description}
               onChange={e => edit(line.id, { description: e.target.value })} />}</Labeled>
           </div>
-          <Labeled label={"Quantity " + (index + 1)} required>{id => <Input id={id} required className="min-h-11" type="number" inputMode="numeric" min={1} max={9999}
+          <Labeled label={"Quantity " + (index + 1)} required>{id => <Input id={id} required className="max-md:min-h-11" type="number" inputMode="numeric" min={1} max={9999}
             value={line.quantity} onChange={e => edit(line.id, { quantity: e.target.value })} />}</Labeled>
-          <Labeled label={"Unit price " + (index + 1)} required>{id => <Input id={id} required className="min-h-11" type="text" inputMode="decimal" maxLength={14}
+          <Labeled label={"Unit price " + (index + 1)} required>{id => <Input id={id} required className="max-md:min-h-11" type="text" inputMode="decimal" maxLength={14}
             value={line.unitPrice} onChange={e => edit(line.id, { unitPrice: e.target.value })} />}</Labeled>
-          {lines.length > 1 && <Button type="button" className="col-span-2 min-h-11 min-w-11 justify-self-end sm:col-span-1 sm:self-end" variant="ghost"
+          {lines.length > 1 && <Button type="button" className="col-span-2 max-md:min-h-11 max-md:min-w-11 justify-self-end sm:col-span-1 sm:self-end" variant="ghost" size="icon"
             aria-label={"Remove line " + (index + 1)} title={"Remove line " + (index + 1)}
             onClick={() => setLines(current => current.filter(item => item.id !== line.id))}><X aria-hidden="true" /></Button>}
         </div>)}
       </div>
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">
-        <Button type="button" variant="outline" className="min-h-11" disabled={lines.length >= 20} onClick={() => {
+        <Button type="button" variant="outline" className="max-md:min-h-11" disabled={lines.length >= 20} onClick={() => {
           setLines(current => [...current, { id: nextLine, description: "", quantity: "1", unitPrice: "" }]);
           setNextLine(n => n + 1);
         }}><Plus aria-hidden="true" /> Add line item</Button>
@@ -97,7 +97,7 @@ export function InvoiceForm({ customers, invoice, onCustomer, onSave, onCancel }
     <ErrorMessage focusOnError>{state.error}</ErrorMessage>
     <div className="flex flex-wrap gap-2">
       <SubmitButton pending={state.pending}>{invoice ? "Save changes" : "Save draft"}</SubmitButton>
-      {onCancel && <Button type="button" className="min-h-11" variant="outline" onClick={onCancel}>Cancel</Button>}
+      {onCancel && <Button type="button" className="max-md:min-h-11" variant="outline" onClick={onCancel}>Cancel</Button>}
     </div>
   </form>;
 }
@@ -109,10 +109,10 @@ export function CustomerForm({ customer, save, cancel }: { customer?: Customer; 
     status.submit(event, () => save(values));
   }}>
     <ErrorMessage focusOnError>{status.error}</ErrorMessage>
-    <Labeled label="Customer name" required>{id => <Input id={id} name="name" className="min-h-11" required maxLength={120} defaultValue={customer?.name} />}</Labeled>
-    <Labeled label="Billing email address" required>{id => <Input id={id} name="billingEmail" type="email" className="min-h-11" required maxLength={254} defaultValue={customer?.billing_email} />}</Labeled>
+    <Labeled label="Customer name" required>{id => <Input id={id} name="name" className="max-md:min-h-11" required maxLength={120} defaultValue={customer?.name} />}</Labeled>
+    <Labeled label="Billing email address" required>{id => <Input id={id} name="billingEmail" type="email" className="max-md:min-h-11" required maxLength={254} defaultValue={customer?.billing_email} />}</Labeled>
     <Labeled label="Billing address">{id => <Textarea id={id} name="billingAddress" maxLength={400} defaultValue={customer?.billing_address} />}</Labeled>
-    <div className="flex gap-2"><SubmitButton pending={status.pending}>Save customer</SubmitButton><Button type="button" variant="outline" className="min-h-11" onClick={cancel}>Cancel</Button></div>
+    <div className="flex gap-2"><SubmitButton pending={status.pending}>Save customer</SubmitButton><Button type="button" variant="outline" className="max-md:min-h-11" onClick={cancel}>Cancel</Button></div>
   </form>;
 }
 
@@ -125,13 +125,13 @@ export function PaymentForm({ invoice, save, cancel }: { invoice: Invoice; save:
   }}>
     <ErrorMessage focusOnError>{status.error}</ErrorMessage>
     <p className="finance-value">{reference(invoice.number)} · {money(invoice.total_minor, invoice.currency)}</p>
-    <Labeled label="Payment date" required>{id => <Input id={id} name="paidOn" type="date" className="min-h-11" defaultValue={isoDate(new Date())} min={invoice.issue_date} max={isoDate(new Date())} required />}</Labeled>
+    <Labeled label="Payment date" required>{id => <Input id={id} name="paidOn" type="date" className="max-md:min-h-11" defaultValue={isoDate(new Date())} min={invoice.issue_date} max={isoDate(new Date())} required />}</Labeled>
     <Labeled label="Payment method" required>{id => <Select value={method} onValueChange={setMethod}>
-      <SelectTrigger id={id} className="min-h-11 w-full"><SelectValue /></SelectTrigger>
+      <SelectTrigger id={id} className="max-md:min-h-11 w-full"><SelectValue /></SelectTrigger>
       <SelectContent>{["Bank transfer", "ACH", "Check", "Other"].map(value => <SelectItem key={value} value={value}>{value}</SelectItem>)}</SelectContent>
     </Select>}</Labeled>
-    <Labeled label="External payment reference" required>{id => <Input id={id} name="reference" className="min-h-11" required maxLength={140} />}</Labeled>
-    <div className="flex flex-wrap gap-2"><SubmitButton pending={status.pending}>Record full payment</SubmitButton><Button type="button" variant="outline" className="min-h-11" onClick={cancel}>Cancel</Button></div>
+    <Labeled label="External payment reference" required>{id => <Input id={id} name="reference" className="max-md:min-h-11" required maxLength={140} />}</Labeled>
+    <div className="flex flex-wrap gap-2"><SubmitButton pending={status.pending}>Record full payment</SubmitButton><Button type="button" variant="outline" className="max-md:min-h-11" onClick={cancel}>Cancel</Button></div>
   </form>;
 }
 
@@ -144,6 +144,6 @@ export function IssueForm({ invoice, save, cancel }: { invoice: Invoice; save: (
       <dt>Recipient</dt><dd className="font-medium [overflow-wrap:anywhere]">{invoice.recipient}</dd>
       <dt>Total</dt><dd className="finance-value">{money(invoice.total_minor,invoice.currency)}</dd>
     </dl>
-    <div className="flex flex-wrap gap-2"><SubmitButton pending={status.pending} pendingLabel="Queuing…">Issue and email invoice</SubmitButton><Button type="button" variant="outline" className="min-h-11" onClick={cancel}>Cancel</Button></div>
+    <div className="flex flex-wrap gap-2"><SubmitButton pending={status.pending} pendingLabel="Queuing…">Issue and email invoice</SubmitButton><Button type="button" variant="outline" className="max-md:min-h-11" onClick={cancel}>Cancel</Button></div>
   </form>;
 }

@@ -152,7 +152,7 @@
     @apply mx-auto flex w-full max-w-[26rem] flex-col justify-center gap-6;
   }
   .entry-content h1 {
-    @apply text-3xl font-semibold tracking-tight;
+    @apply text-xl font-semibold;
   }
   .entry-actions {
     @apply flex flex-wrap items-center gap-2;

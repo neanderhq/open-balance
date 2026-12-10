@@ -39,7 +39,7 @@ export function Labeled({ label, hint, required, children }: {
 export function SubmitButton({ pending, children, pendingLabel = "Saving…" }: {
   pending: boolean; children: ReactNode; pendingLabel?: string;
 }) {
-  return <Button type="submit" disabled={pending} className="min-h-11">{pending ? pendingLabel : children}</Button>;
+  return <Button type="submit" disabled={pending} className="max-md:min-h-11">{pending ? pendingLabel : children}</Button>;
 }
 
 export function AccessFrame({ title, description, children }: { title: string; description: string; children: ReactNode }) {

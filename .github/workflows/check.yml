@@ -66,7 +66,7 @@ jobs:
       - run: docker build -f .neander/Dockerfile -t "$NEANDER_TEMPLATE_IMAGE" .
       - run: python3 scripts/test_entrypoint.py
       - run: pnpm test:production
-      - run: npm install --global firebase-tools@15.19.0
+      - run: node scripts/verify-startup.mjs
       - run: pnpm migrate && pnpm seed
         env:
           DATABASE_URL: postgresql://test:test@127.0.0.1:5432/open_balance
