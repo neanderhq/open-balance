@@ -16,7 +16,9 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
     export const authConfig = () => null;
     export const identity = async request => {
       const id = request.headers.get("authorization")?.slice("Bearer fixture-".length);
-      return { uid: id, email: "recovery-" + id + "@example.test", verified: id !== "unverified" };
+      const daysAgo = id === "stale-browser" ? 31 : id === "recent-browser" ? 29 : 0;
+      return { uid: id, email: "recovery-" + id + "@example.test", verified: id !== "unverified",
+        authenticatedAt: Math.floor(Date.now() / 1000) - daysAgo * 86400 };
     };
     export const access = async () => { throw new Error("Unexpected membership check"); };
   `);
@@ -46,7 +48,8 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   context.after(() => hooks.deregister());
 
   const eligibleRecipients = ["0","1","2","3","4","5","6","7","new","unverified","no-workspace",
-    "unrelated-workspace-owner","verified-lane","overlap-first","overlap-second","overlap-third","overlap-fourth","overlap-fifth"]
+    "unrelated-workspace-owner","verified-lane","overlap-first","overlap-second","overlap-third","overlap-fourth","overlap-fifth",
+    "stale-browser","recent-browser"]
     .map(device => `recovery-${device}@example.test`);
   const environment = {
     DATABASE_URL: "postgresql://localhost/fixture",
@@ -242,6 +245,8 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   assert.equal(await recoveryCookie("no-workspace"), null);
   assert.equal(await recoveryCookie("new"), null);
   assert.equal(await recoveryCookie("aged-self-created"), null);
+  assert.equal(await recoveryCookie("stale-browser"), null);
+  assert.match(await recoveryCookie("recent-browser"), /Max-Age=86400;/);
   await reset("recovery-aged-self-created@example.test");
   await reset("recovery-new@example.test");
   assert.equal(calls.length, 24);
@@ -289,7 +294,7 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   const verifiedCookie = (await recoveryCookie("verified-lane")).split(";", 1)[0];
   const recoveryAddress = "recovery-verified-lane@example.test";
   lockHeld = true;
-  await reset(recoveryAddress, verifiedCookie);
+  await reset(recoveryAddress, verifiedCookie, 429);
   lockHeld = false;
   assert.equal(calls.length, providerCalls + 1, "a lock timeout consumes no quota or verified admission slot");
 
@@ -332,7 +337,7 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
     assert.equal(checkout.mock.callCount(), checkedOut + 1);
     await reset(firstEmail, firstProof);
     waiting.push(reset(secondEmail, secondProof));
-    for (const {email, proof} of excess) waiting.push(reset(email, proof));
+    for (const {email, proof} of excess) waiting.push(reset(email, proof, 429));
     waiting.push(reset(otherEmail, cookies[4]));
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(checkout.mock.callCount(), checkedOut + 1, "a duplicate and a queued recipient never open another connection early");

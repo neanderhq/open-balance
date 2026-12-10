@@ -91,12 +91,13 @@ async function reserveAuthRequest(kind: "verify" | "reset", address: string, cli
 async function reserveResetRequest(address: string, workspaceId?: string) {
   if (workspaceId) {
     const workspaceRequests = verifiedWorkspaceRequests.get(workspaceId) ?? 0;
-    if (workspaceRequests >= maxVerifiedRequestsPerWorkspace || verifiedResetRecipients.has(address)) return;
+    if (verifiedResetRecipients.has(address)) return;
+    if (workspaceRequests >= maxVerifiedRequestsPerWorkspace) return resetBudgetBusy;
     verifiedResetRecipients.add(address);
     verifiedWorkspaceRequests.set(workspaceId, workspaceRequests + 1);
     if (!await acquireVerifiedReset()) {
       removeVerifiedReset(workspaceId, address);
-      return;
+      return resetBudgetBusy;
     }
   } else {
     if (publicResetAdmissions >= 2) return resetBudgetBusy;
@@ -142,7 +143,7 @@ async function reserveResetRequest(address: string, workspaceId?: string) {
     }
     return reservation;
   } catch (error) {
-    if (workspaceId && (error as { code?: string })?.code === "55P03") return;
+    if (workspaceId && (error as { code?: string })?.code === "55P03") return resetBudgetBusy;
     throw error;
   } finally {
     if (workspaceId) {

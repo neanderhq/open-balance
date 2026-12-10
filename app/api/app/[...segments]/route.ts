@@ -35,7 +35,7 @@ async function run(request: Request, context: Context) {
       const { workspaces, recoveryWorkspaceId } = await listWorkspaces(actor);
       const response = json({ workspaces });
       if (actor.verified && recoveryWorkspaceId) {
-        const cookie = recoveryBrowserCookie(actor.email, recoveryWorkspaceId, request.headers.get("cookie"));
+        const cookie = recoveryBrowserCookie(actor.email, recoveryWorkspaceId, actor.authenticatedAt, request.headers.get("cookie"));
         if (cookie) response.headers.append("Set-Cookie", cookie);
       }
       return response;

@@ -14,7 +14,7 @@ function eligibleForReserve(email: string) {
 
 function signature(email: string, workspaceId: string, expires: number) {
   return createHmac("sha256", secret("recovery-browser"))
-    .update(JSON.stringify([email, workspaceId, expires])).digest("base64url");
+    .update(JSON.stringify([2, email, workspaceId, expires])).digest("base64url");
 }
 
 function proofs(cookieHeader: string | null | undefined, now: number) {
@@ -33,14 +33,16 @@ function matches(email: string, { expires, mac, workspaceId }: { expires: number
   return timingSafeEqual(Buffer.from(mac), Buffer.from(signature(email, workspaceId, expires)));
 }
 
-export function recoveryBrowserCookie(verifiedEmail: string, workspaceId: string, cookieHeader?: string | null) {
+export function recoveryBrowserCookie(verifiedEmail: string, workspaceId: string, authenticatedAt: number, cookieHeader?: string | null) {
   if (!eligibleForReserve(verifiedEmail) || (process.env.OPEN_BALANCE_RUNTIME_SECRET?.length ?? 0) < 32) return null;
   const now = epoch();
-  const expires = now + lifetimeSeconds;
+  const expires = authenticatedAt + lifetimeSeconds;
+  if (!Number.isSafeInteger(authenticatedAt) || authenticatedAt > now || expires <= now) return null;
   const retained = proofs(cookieHeader, now).filter(proof => !matches(verifiedEmail, proof)).slice(0, maxProofs - 1);
   const value = [`${expires}.${workspaceId}.${signature(verifiedEmail, workspaceId, expires)}`, ...retained.map(entry => entry.proof)].join("~");
   const secure = origin().startsWith("https:") ? "; Secure" : "";
-  return `${name}=${value}; Max-Age=${lifetimeSeconds}; Path=/api/app; HttpOnly; SameSite=Strict${secure}`;
+  const maxAge = Math.max(expires, ...retained.map(entry => entry.expires)) - now;
+  return `${name}=${value}; Max-Age=${maxAge}; Path=/api/app; HttpOnly; SameSite=Strict${secure}`;
 }
 
 export function reservedRecoveryWorkspace(email: string, cookieHeader?: string | null) {
