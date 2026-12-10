@@ -16,6 +16,8 @@ For qualification, set the deployment’s exact designated test recipient addres
 
 ## Operating behavior
 
+- Password reset requests share a provider limit. When the public allocation fills up, a browser that signed in with a verified address in the past 30 days can use the reserved allocation for that address. The reset still requires the emailed link.
+
 - Drafts stay editable until issue. Issuing freezes the numbered invoice, seller, billing recipient and item amounts. A retry of the same operation keeps its number and PDF.
 - Send acceptance means the email provider accepted the submission. The activity view distinguishes queued work, confirmed failure and unknown outcomes. Retry is available after a definitive rejection. A lost acknowledgement is held for review.
 - Reminder settings use whole UTC days overdue. Each issued and unpaid invoice can receive one message per configured offset. The application skips an accumulation of older missed offsets. A recorded full payment stops queued and future reminders.

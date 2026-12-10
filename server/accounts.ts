@@ -8,6 +8,7 @@ import { database, logActivity, one, transaction } from "./db";
 import { dispatch } from "./deliveries";
 import { HttpError } from "./http";
 import { composeMail, enqueue } from "./mail";
+import { canUseReservedRecovery } from "./recovery-browser";
 import { email, workspaceInput } from "./validation";
 
 export async function listWorkspaces(actor: Actor) {
@@ -33,6 +34,7 @@ export async function createWorkspace(actor: Actor, value: unknown) {
 
 const resetBudgetPrefix = "reset-budget:";
 const resetAggregateLimit = 30;
+const publicResetLimit = 24;
 
 async function reserveAuthRequest(kind: "verify" | "reset", address: string, client: PoolClient | ReturnType<typeof database>) {
   const hash = createHmac("sha256", secret("auth-rate")).update(kind + ":" + address).digest("hex");
@@ -43,14 +45,14 @@ async function reserveAuthRequest(kind: "verify" | "reset", address: string, cli
   return row && { key: kind + ":" + hash + ":" + row.requested_at.getTime() };
 }
 
-async function reserveResetRequest(address: string) {
+async function reserveResetRequest(address: string, reserved: boolean) {
   return await transaction(async client => {
     // Serialize both reservations across app instances. A cooldown hit leaves the shared budget available.
     await client.query("select pg_advisory_xact_lock(21576241, 1)");
     await client.query("delete from auth_rates where requested_at<statement_timestamp()-interval '2 minutes'");
     const usage = await one<{ aggregate: number }>(client,
       "select count(*)::int as aggregate from auth_rates where starts_with(rate_key,$1)", [resetBudgetPrefix]);
-    if (usage!.aggregate >= resetAggregateLimit) return;
+    if (usage!.aggregate >= (reserved ? resetAggregateLimit : publicResetLimit)) return;
 
     const reservation = await reserveAuthRequest("reset", address, client);
     if (reservation) {
@@ -61,10 +63,11 @@ async function reserveResetRequest(address: string) {
   });
 }
 
-export async function sendAccountEmail(kind: "verify" | "reset", input: { actor: Actor } | { email: unknown }) {
+export async function sendAccountEmail(kind: "verify" | "reset", input: { actor: Actor } | { email: unknown; recoveryCookie?: string | null }) {
   const target = "actor" in input ? input.actor.email : email.parse(input.email);
   if (("actor" in input && input.actor.verified) || !allowRecipient(target)) return { requested: true };
-  const reservation = "actor" in input ? await reserveAuthRequest(kind, target, database()) : await reserveResetRequest(target);
+  const reservation = "actor" in input ? await reserveAuthRequest(kind, target, database()) :
+    await reserveResetRequest(target, canUseReservedRecovery(target, input.recoveryCookie));
   if (!reservation) return { requested: true };
   const appOrigin = origin();
   const code = await managedAccountCode(kind, target);

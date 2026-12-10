@@ -571,12 +571,38 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
 
       const freshContext=await browser.newContext();
       const fresh=await freshContext.newPage();
-      await fresh.goto(origin);
-      await fresh.getByRole("button",{name:"Forgot password?"}).click();
-      await fresh.getByLabel("Email address").fill(ownerEmail);
-      await fresh.getByRole("button",{name:"Request reset link"}).click();
-      await fresh.getByRole("status").filter({hasText:"a reset link has been requested"}).waitFor();
-      const reset=actionUrl(findMail(protocol.messages,"Reset",ownerEmail),origin);
+      const resetFixture=databaseUrl ? new pg.Client({connectionString:databaseUrl}) : undefined;
+      const reservedPrefix="reset-budget:browser-fixture:"+randomUUID()+":";
+      if(resetFixture) await resetFixture.connect();
+      let reset;
+      try {
+        const attempts=protocol.accountRequests.length;
+        if (resetFixture) {
+          await resetFixture.query(`INSERT INTO auth_rates(rate_key,requested_at)
+            SELECT $1 || tick, statement_timestamp() FROM generate_series(1, 24 - (
+              SELECT count(*)::int FROM auth_rates
+              WHERE starts_with(rate_key, 'reset-budget:') AND requested_at>=statement_timestamp()-interval '2 minutes'
+            )) tick`,[reservedPrefix]);
+          const ordinary=await call("/reset",undefined,"POST",{email:ownerEmail});
+          assert.deepEqual(await ordinary.json(),{requested:true});
+          assert.equal(protocol.accountRequests.length,attempts);
+          const recognized=(await ownerContext.cookies(origin+"/api/app/reset")).find(cookie=>cookie.name==="open_balance_recovery");
+          assert.ok(recognized?.httpOnly,"a verified sign-in establishes a browser recovery proof");
+          await freshContext.addCookies([recognized]);
+        }
+        await fresh.goto(origin);
+        await fresh.getByRole("button",{name:"Forgot password?"}).click();
+        await fresh.getByLabel("Email address").fill(ownerEmail);
+        await fresh.getByRole("button",{name:"Request reset link"}).click();
+        await fresh.getByRole("status").filter({hasText:"a reset link has been requested"}).waitFor();
+        assert.equal(protocol.accountRequests.length,attempts+1);
+        reset=actionUrl(findMail(protocol.messages,"Reset",ownerEmail),origin);
+      } finally {
+        if (resetFixture) {
+          try { await resetFixture.query("DELETE FROM auth_rates WHERE starts_with(rate_key,$1)",[reservedPrefix]); }
+          finally { await resetFixture.end(); }
+        }
+      }
       await fresh.goto(reset);
       await fresh.getByLabel(/^New password/).fill(password+"-changed");
       await fresh.getByRole("button",{name:"Reset password",exact:true}).click();

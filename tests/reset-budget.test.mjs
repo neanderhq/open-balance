@@ -12,11 +12,20 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
     export const calls = [];
     export function managedAccountCode(kind, email) { calls.push({ kind, email }); return null; }
   `);
+  const native = "data:text/javascript," + encodeURIComponent(`
+    export const authConfig = () => null;
+    export const identity = async request => {
+      const id = request.headers.get("authorization")?.slice("Bearer fixture-".length);
+      return { uid: id, email: "recovery-" + id + "@example.test", verified: id !== "unverified" };
+    };
+    export const access = async () => { throw new Error("Unexpected membership check"); };
+  `);
   const hooks = registerHooks({
     resolve(specifier, options, nextResolve) {
       if (specifier === "./account-links" && options.parentURL === server + "accounts.ts") {
         return nextResolve(provider, options);
       }
+      if (specifier === "@/server/auth") return nextResolve(native, options);
       if (specifier.startsWith("@/")) {
         return nextResolve(new URL("../" + specifier.slice(2) + ".ts", import.meta.url).href, options);
       }
@@ -53,6 +62,7 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   }
 
   let now = Date.now();
+  context.mock.method(Date, "now", () => now);
   let inserts = 0;
   let rows = new Map();
   const sharedInsertError = new Error("Injected shared-budget insert failure");
@@ -60,6 +70,10 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   let lockTail = Promise.resolve();
   let activeTransactions = 0;
   let maxActive = 0;
+  context.mock.method(Pool.prototype, "query", async sql => {
+    assert.match(sql, /^select w\.id,w\.name,m\.role/);
+    return { rows: [] };
+  });
   context.mock.method(Pool.prototype, "connect", async () => {
     let inTransaction = false;
     let locked = false;
@@ -119,16 +133,23 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
     };
   });
 
-  const { POST } = await import("../app/api/app/[...segments]/route.ts");
+  const { GET, POST } = await import("../app/api/app/[...segments]/route.ts");
   const { calls } = await import(provider);
-  async function reset(email) {
+  async function reset(email, cookie = "") {
     const response = await POST(new Request("https://example.test/api/app/reset", {
       method: "POST",
-      headers: { "content-type": "application/json" },
+      headers: { "content-type": "application/json", cookie },
       body: JSON.stringify({ email }),
     }), { params: Promise.resolve({ segments: ["reset"] }) });
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { requested: true });
+  }
+  async function recoveryCookie(device) {
+    const response = await GET(new Request("https://example.test/api/app/workspaces", {
+      headers: { authorization: "Bearer fixture-" + device },
+    }), { params: Promise.resolve({ segments: ["workspaces"] }) });
+    assert.equal(response.status, 200);
+    return response.headers.get("set-cookie");
   }
 
   const recipient = "owner@example.test";
@@ -139,13 +160,25 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
 
   await Promise.all(Array.from({ length: 34 }, (_, index) => reset(`person-${index}@example.test`)));
   assert.ok(maxActive > 1);
-  assert.equal(calls.length, 30);
-  assert.equal(rows.size, 60);
-  assert.equal(inserts, 61, "requests over the shared limit never reach the recipient insert");
+  assert.equal(calls.length, 24);
+  assert.equal(rows.size, 48);
+  assert.equal(inserts, 49, "requests over the public limit never reach the recipient insert");
   const aggregateInserts = inserts;
   await reset("another@example.test");
   assert.equal(inserts, aggregateInserts);
+
+  assert.equal(await recoveryCookie("unverified"), null);
+  const browserProofs = await Promise.all(Array.from({ length: 7 }, (_, index) => recoveryCookie(index)));
+  assert.match(browserProofs[0], /Path=\/api\/app\/reset; HttpOnly; SameSite=Strict; Secure$/);
+  const cookies = browserProofs.map(proof => proof.split(";", 1)[0]);
+  await reset("unrelated@example.test", cookies[0]);
+  const modified = cookies[0].slice(0, -1) + (cookies[0].endsWith("a") ? "b" : "a");
+  await reset("recovery-0@example.test", modified);
+  assert.equal(calls.length, 24);
+  await Promise.all(cookies.slice(0, 6).map((cookie, index) => reset(`recovery-${index}@example.test`, cookie)));
+  await reset("recovery-6@example.test", cookies[6]);
   assert.equal(calls.length, 30);
+  assert.equal(rows.size, 60);
 
   const expired = [...rows.keys()];
   assert.ok(expired.length > 0);
