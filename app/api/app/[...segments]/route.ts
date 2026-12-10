@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { acceptInvite, createWorkspace, inviteFinance, listWorkspaces, removeFinance, sendAccountEmail, team } from "@/server/accounts";
+import { acceptInvite, createWorkspace, inviteFinance, listWorkspaces, removeFinance, revokeInvite, sendAccountEmail, team } from "@/server/accounts";
 import { access, authConfig, identity } from "@/server/auth";
 import { downloadPdf, editDraft, exportCsv, getWorkspace, invoiceDetail, issueInvoice, recordPayment, retryInvoice,
   saveCustomer, saveDraft, saveReminderPolicy, updateWorkspace } from "@/server/billing";
@@ -66,6 +66,9 @@ async function run(request: Request, context: Context) {
   }
   if (length === 3 && resource === "team" && method === "POST") return await inviteFinance(actor, workspaceId, await body(request));
   if (length === 4 && resource === "team" && method === "DELETE" && key.length <= 128) return await removeFinance(actor, workspaceId, key);
+  if (length === 5 && resource === "team" && key === "invites" && method === "DELETE") {
+    return await revokeInvite(actor, workspaceId, uuid.parse(action));
+  }
   if (length === 4 && resource === "export" && (key === "invoices" || key === "payments") && method === "GET") {
     return await exportCsv(actor, workspaceId, key);
   }
