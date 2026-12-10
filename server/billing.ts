@@ -127,9 +127,15 @@ type Issuable = Pick<Invoice, "id" | "number" | "version" | "customer" | "recipi
 export async function issueInvoice(actor: Actor, workspaceId: string, invoiceId: string, version: number, recipient: string) {
   const deliveryId = await transaction(async client => {
     const workspace = await access(client, actor, workspaceId, false, true);
-    const invoice = await one<Issuable>(client, "select i.id,i.number,i.version,i.issue_date::text,i.due_date::text,i.currency,i.total_minor,i.lines,i.notes,i.demo," +
+    const selectIssuable = "select i.id,i.number,i.version,i.issue_date::text,i.due_date::text,i.currency,i.total_minor,i.lines,i.notes,i.demo," +
       "c.name as customer,c.billing_email as recipient,c.billing_address from invoices i join customers c on " +
-      "c.workspace_id=i.workspace_id and c.id=i.customer_id where i.workspace_id=$1 and i.id=$2 for update of i", [workspaceId, invoiceId]);
+      "c.workspace_id=i.workspace_id and c.id=i.customer_id where i.workspace_id=$1 and i.id=$2";
+    let invoice = await one<Issuable>(client, selectIssuable, [workspaceId, invoiceId]);
+    if (invoice && invoice.number === null && !invoice.demo) {
+      // Draft issuance takes the counter lock first, matching the reminder worker's order.
+      await client.query("select id from workspaces where id=$1 for no key update", [workspaceId]);
+      invoice = await one<Issuable>(client, selectIssuable + " for update of i", [workspaceId, invoiceId]);
+    }
     if (!invoice) throw new HttpError(404, "Invoice unavailable.");
     if (invoice.demo) throw new HttpError(409, "Sample invoices cannot be emailed. Create a new invoice for testing.");
 
