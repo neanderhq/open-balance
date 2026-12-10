@@ -7,6 +7,11 @@ const maxProofs = 4;
 const maxProofLength = 12 + 1 + 36 + 1 + 43;
 const epoch = () => Math.floor(Date.now() / 1000);
 
+function eligibleForReserve(email: string) {
+  return (process.env.OPEN_BALANCE_RECOVERY_RECIPIENTS ?? "").split(",")
+    .some(address => address.trim().toLowerCase() === email.toLowerCase());
+}
+
 function signature(email: string, workspaceId: string, expires: number) {
   return createHmac("sha256", secret("recovery-browser"))
     .update(JSON.stringify([email, workspaceId, expires])).digest("base64url");
@@ -29,7 +34,7 @@ function matches(email: string, { expires, mac, workspaceId }: { expires: number
 }
 
 export function recoveryBrowserCookie(verifiedEmail: string, workspaceId: string, cookieHeader?: string | null) {
-  if ((process.env.OPEN_BALANCE_RUNTIME_SECRET?.length ?? 0) < 32) return null;
+  if (!eligibleForReserve(verifiedEmail) || (process.env.OPEN_BALANCE_RUNTIME_SECRET?.length ?? 0) < 32) return null;
   const now = epoch();
   const expires = now + lifetimeSeconds;
   const retained = proofs(cookieHeader, now).filter(proof => !matches(verifiedEmail, proof)).slice(0, maxProofs - 1);
@@ -39,5 +44,6 @@ export function recoveryBrowserCookie(verifiedEmail: string, workspaceId: string
 }
 
 export function reservedRecoveryWorkspace(email: string, cookieHeader?: string | null) {
+  if (!eligibleForReserve(email)) return;
   return proofs(cookieHeader, epoch()).find(proof => matches(email, proof))?.workspaceId;
 }

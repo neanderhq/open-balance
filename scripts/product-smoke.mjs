@@ -335,6 +335,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
     GOOGLE_CLOUD_PROJECT:"open-balance-fixture",NEANDER_STORAGE_BUCKET:"open-balance-fixture",
     STORAGE_EMULATOR_HOST:new URL("/storage/v1",containerUrl(protocol.url)).href,
     OPEN_BALANCE_TEST_RECIPIENTS:[ownerEmail,financeEmail,billingEmail,outsiderEmail].join(","),OPEN_BALANCE_DEMO:"1",
+    OPEN_BALANCE_RECOVERY_RECIPIENTS:[ownerEmail,financeEmail].join(","),
   };
   const call = async (uri, token, method="GET", body) => await fetch(origin+"/api/app"+uri,{
     method,headers:{ ...(token?{authorization:"Bearer "+token}:{}), ...(body!==undefined?{"content-type":"application/json"}:{}) },
@@ -588,7 +589,10 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
               ...[ownerEmail,financeEmail,outsiderEmail].map(resetInBrowser),
             ]);
             assert.equal(dashboard.status(),200);
-            for (const result of deferred) assert.deepEqual(await result.json(),{requested:true});
+            for (const result of deferred) {
+              assert.equal(result.status(),429);
+              assert.deepEqual(await result.json(),{error:"Password reset is busy. Wait a moment and try again."});
+            }
             assert.equal(protocol.accountRequests.length,attempts);
           } finally {
             await resetFixture.query("ROLLBACK");
@@ -608,6 +612,13 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
           const newAccount=await openWorkspaces(outsider);
           assert.equal(newAccount.status(),200);
           assert.equal(newAccount.headers()["set-cookie"],undefined);
+          const created=await call("/workspaces",outsider,"POST",{name:"Independent fixture",billingEmail:outsiderEmail});
+          assert.equal(created.status,200);
+          const independent=await created.json();
+          await resetFixture.query("UPDATE workspaces SET created_at=statement_timestamp()-interval '8 days' WHERE id=$1",[independent.id]);
+          const agedAccount=await openWorkspaces(outsider);
+          assert.equal(agedAccount.status(),200);
+          assert.equal(agedAccount.headers()["set-cookie"],undefined);
           assert.deepEqual(await (await resetInBrowser(outsiderEmail)).json(),{requested:true});
           assert.equal(protocol.accountRequests.length,attempts);
           assert.equal((await openWorkspaces(ownerToken)).status(),200);
@@ -631,7 +642,10 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
               if(!waiting)await delay(20);
             }
             assert.ok(waiting,"the verified reset waits for the shared budget");
-            for(const response of await Promise.all(ordinaryRequests)) assert.deepEqual(await response.json(),{requested:true});
+            for(const response of await Promise.all(ordinaryRequests)) {
+              assert.equal(response.status,429);
+              assert.deepEqual(await response.json(),{error:"Password reset is busy. Wait a moment and try again."});
+            }
             assert.equal(protocol.accountRequests.length,attempts);
           } finally {
             await resetFixture.query("ROLLBACK");

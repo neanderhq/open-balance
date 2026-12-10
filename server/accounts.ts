@@ -99,7 +99,7 @@ async function reserveResetRequest(address: string, workspaceId?: string) {
       return;
     }
   } else {
-    if (publicResetAdmissions >= 2) return;
+    if (publicResetAdmissions >= 2) return resetBudgetBusy;
     publicResetAdmissions++;
   }
   try {
@@ -140,7 +140,7 @@ async function reserveResetRequest(address: string, workspaceId?: string) {
       await delay(retryDelay);
       reservation = await reserve();
     }
-    return reservation === resetBudgetBusy ? undefined : reservation;
+    return reservation;
   } catch (error) {
     if (workspaceId && (error as { code?: string })?.code === "55P03") return;
     throw error;
@@ -162,6 +162,7 @@ export async function sendAccountEmail(kind: "verify" | "reset", input: { actor:
   let reservation = "actor" in input ? await reserveAuthRequest(kind, target, database()) :
     await reserveResetRequest(target, reservedRecoveryWorkspace(target, input.recoveryCookie));
   if (reservation === staleRecoveryProof) reservation = await reserveResetRequest(target);
+  if (reservation === resetBudgetBusy) throw new HttpError(429,"Password reset is busy. Wait a moment and try again.");
   if (!reservation || reservation === staleRecoveryProof) return { requested: true };
   const appOrigin = origin();
   const code = await managedAccountCode(kind, target);

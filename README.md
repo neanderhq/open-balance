@@ -16,7 +16,7 @@ For qualification, set the deployment’s exact designated test recipient addres
 
 ## Operating behavior
 
-- Password reset requests share a provider limit. When the public allocation fills up, a browser can use its reserved allocation for up to four verified addresses that signed in during the past 30 days through a workspace at least seven days old. The reset still requires the emailed link.
+- Password reset requests share a provider limit. A deployment can reserve some capacity for approved addresses. An eligible browser needs a verified sign-in during the past 30 days through a workspace at least seven days old. The reset still requires the emailed link.
 
 - Drafts stay editable until issue. Issuing freezes the numbered invoice, seller, billing recipient and item amounts. A retry of the same operation keeps its number and PDF.
 - Send acceptance means the email provider accepted the submission. The activity view distinguishes queued work, confirmed failure and unknown outcomes. Retry is available after a definitive rejection. A lost acknowledgement is held for review.

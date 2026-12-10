@@ -45,11 +45,15 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   });
   context.after(() => hooks.deregister());
 
+  const eligibleRecipients = ["0","1","2","3","4","5","6","7","new","unverified","no-workspace",
+    "unrelated-workspace-owner","verified-lane","overlap-first","overlap-second","overlap-third","overlap-fourth","overlap-fifth"]
+    .map(device => `recovery-${device}@example.test`);
   const environment = {
     DATABASE_URL: "postgresql://localhost/fixture",
     OPEN_BALANCE_ORIGIN: "https://example.test",
     OPEN_BALANCE_RUNTIME_SECRET: randomBytes(32).toString("hex"),
     OPEN_BALANCE_TEST_RECIPIENTS: undefined,
+    OPEN_BALANCE_RECOVERY_RECIPIENTS: eligibleRecipients.join(","),
   };
   for (const [key, value] of Object.entries(environment)) {
     const original = process.env[key];
@@ -154,14 +158,15 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
 
   const { GET, POST } = await import("../app/api/app/[...segments]/route.ts");
   const { calls } = await import(provider);
-  async function reset(email, cookie = "") {
+  async function reset(email, cookie = "", status = 200) {
     const response = await POST(new Request("https://example.test/api/app/reset", {
       method: "POST",
       headers: { "content-type": "application/json", cookie },
       body: JSON.stringify({ email }),
     }), { params: Promise.resolve({ segments: ["reset"] }) });
-    assert.equal(response.status, 200);
-    assert.deepEqual(await response.json(), { requested: true });
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), status === 200 ? { requested: true } :
+      { error: "Password reset is busy. Wait a moment and try again." });
   }
   async function recoveryCookie(device, cookie = "") {
     const response = await GET(new Request("https://example.test/api/app/workspaces", {
@@ -183,13 +188,13 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   beforeCheckout = resumeCheckout;
   checkoutsToHold = 2;
   const startCheckouts = checkout.mock.callCount();
-  const held = ['waiting-first', 'waiting-second'].map(name => reset(name + '@example.test'));
+  const held = ['waiting-first', 'waiting-second'].map(name => reset(name + '@example.test', "", 429));
   try {
     for (let tries = 0; checkout.mock.callCount() < startCheckouts + 2 && tries < 30; tries++) {
       await new Promise(resolve => setImmediate(resolve));
     }
     assert.equal(checkout.mock.callCount(), startCheckouts + 2);
-    await Promise.all(['waiting-third', 'waiting-fourth'].map(name => reset(name + '@example.test')));
+    await Promise.all(['waiting-third', 'waiting-fourth'].map(name => reset(name + '@example.test', "", 429)));
     assert.equal(checkout.mock.callCount(), startCheckouts + 2);
     assert.ok(await recoveryCookie("unrelated-workspace-owner"));
     lockHeld = true;
@@ -203,6 +208,7 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
 
   const beforeContended = calls.length;
   const contended = ["public-overlap-first@example.test","public-overlap-second@example.test"];
+  const deferred = "public-overlap-third@example.test";
   const beforeCheckoutCount = checkout.mock.callCount();
   lockHeld = true;
   try {
@@ -212,9 +218,11 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
     }
     assert.equal(checkout.mock.callCount(),beforeCheckoutCount+2);
     assert.equal(calls.length,beforeContended);
+    await reset(deferred,"",429);
     lockHeld=false;
     await Promise.all(requests);
-    assert.deepEqual(calls.slice(beforeContended).map(call=>call.email).sort(),contended);
+    await reset(deferred);
+    assert.deepEqual(calls.slice(beforeContended).map(call=>call.email).sort(),[...contended,deferred]);
     // Keep the rest of this fixture's counters aligned with the initial reservation.
     const added=[...rows.keys()].slice(2);
     for(const key of added)rows.delete(key);
@@ -233,11 +241,17 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   assert.equal(await recoveryCookie("unverified"), null);
   assert.equal(await recoveryCookie("no-workspace"), null);
   assert.equal(await recoveryCookie("new"), null);
+  assert.equal(await recoveryCookie("aged-self-created"), null);
+  await reset("recovery-aged-self-created@example.test");
   await reset("recovery-new@example.test");
   assert.equal(calls.length, 24);
   const browserProofs = await Promise.all(Array.from({ length: 8 }, (_, index) => recoveryCookie(index)));
   assert.match(browserProofs[0], /Path=\/api\/app; HttpOnly; SameSite=Strict; Secure$/);
   const cookies = browserProofs.map(proof => proof.split(";", 1)[0]);
+  process.env.OPEN_BALANCE_RECOVERY_RECIPIENTS = eligibleRecipients.slice(1).join(",");
+  await reset("recovery-0@example.test", cookies[0]);
+  assert.equal(calls.length,24,"removing an approved address revokes its reserve proof");
+  process.env.OPEN_BALANCE_RECOVERY_RECIPIENTS = eligibleRecipients.join(",");
   await reset("unrelated@example.test", cookies[0]);
   const modified = cookies[0].slice(0, -1) + (cookies[0].endsWith("a") ? "b" : "a");
   await reset("recovery-0@example.test", modified);
