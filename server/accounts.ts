@@ -41,9 +41,11 @@ const resetBudgetPrefix = "reset-budget:";
 const resetAggregateLimit = 30;
 const publicResetLimit = 24;
 const workspaceResetReserve = 2;
+const maxVerifiedRequestsPerWorkspace = 2;
 let publicResetAdmissions = 0;
 let verifiedAdmissionHeld = false;
 const verifiedResetRecipients = new Set<string>();
+const verifiedWorkspaceRequests = new Map<string, number>();
 const verifiedResetWaiters = new Set<() => void>();
 
 async function acquireVerifiedReset() {
@@ -66,6 +68,13 @@ async function acquireVerifiedReset() {
   });
 }
 
+function removeVerifiedReset(workspaceId: string, address: string) {
+  verifiedResetRecipients.delete(address);
+  const remaining = (verifiedWorkspaceRequests.get(workspaceId) ?? 1) - 1;
+  if (remaining) verifiedWorkspaceRequests.set(workspaceId, remaining);
+  else verifiedWorkspaceRequests.delete(workspaceId);
+}
+
 async function reserveAuthRequest(kind: "verify" | "reset", address: string, client: PoolClient | ReturnType<typeof database>) {
   const hash = createHmac("sha256", secret("auth-rate")).update(kind + ":" + address).digest("hex");
   const row = await one<{ requested_at: Date }>(client,
@@ -80,10 +89,12 @@ async function reserveResetRequest(address: string, workspaceId?: string) {
     ? resetBudgetPrefix + createHmac("sha256", secret("auth-rate")).update(workspaceId).digest("hex") + ":"
     : null;
   if (workspaceId) {
-    if (verifiedResetRecipients.has(address)) return;
+    const workspaceRequests = verifiedWorkspaceRequests.get(workspaceId) ?? 0;
+    if (workspaceRequests >= maxVerifiedRequestsPerWorkspace || verifiedResetRecipients.has(address)) return;
     verifiedResetRecipients.add(address);
+    verifiedWorkspaceRequests.set(workspaceId, workspaceRequests + 1);
     if (!await acquireVerifiedReset()) {
-      verifiedResetRecipients.delete(address);
+      removeVerifiedReset(workspaceId, address);
       return;
     }
   } else {
@@ -120,7 +131,7 @@ async function reserveResetRequest(address: string, workspaceId?: string) {
     throw error;
   } finally {
     if (workspaceId) {
-      verifiedResetRecipients.delete(address);
+      removeVerifiedReset(workspaceId, address);
       const next = verifiedResetWaiters.values().next().value;
       if (next) next();
       else verifiedAdmissionHeld = false;

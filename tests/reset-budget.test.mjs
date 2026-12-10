@@ -279,21 +279,28 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   const firstEmail = "recovery-overlap-first@example.test", secondEmail = "recovery-overlap-second@example.test";
   const firstProof = (await recoveryCookie("overlap-first")).split(";", 1)[0];
   const secondProof = (await recoveryCookie("overlap-second")).split(";", 1)[0];
+  const otherEmail = "recovery-4@example.test";
+  const excess = await Promise.all(["overlap-third", "overlap-fourth", "overlap-fifth"].map(async name => ({
+    email: `recovery-${name}@example.test`, proof: (await recoveryCookie(name)).split(";",1)[0],
+  })));
+  const startingCalls = calls.length;
   const first = reset(firstEmail, firstProof);
-  let second;
+  const waiting = [];
   try {
     for (let tries = 0; checkout.mock.callCount() === checkedOut && tries < 30; tries++) {
       await new Promise(resolve => setImmediate(resolve));
     }
     assert.equal(checkout.mock.callCount(), checkedOut + 1);
     await reset(firstEmail, firstProof);
-    second = reset(secondEmail, secondProof);
+    waiting.push(reset(secondEmail, secondProof));
+    for (const {email, proof} of excess) waiting.push(reset(email, proof));
+    waiting.push(reset(otherEmail, cookies[4]));
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(checkout.mock.callCount(), checkedOut + 1, "a duplicate and a queued recipient never open another connection early");
   } finally {
     beforeCheckout = undefined;
     holdVerified.resolve();
-    await Promise.all([first, second]);
+    await Promise.all([first, ...waiting]);
   }
-  assert.deepEqual(calls.slice(-2).map(call => call.email), [firstEmail, secondEmail]);
+  assert.deepEqual(calls.slice(startingCalls).map(call => call.email).sort(), [firstEmail, secondEmail, otherEmail].sort());
 });
