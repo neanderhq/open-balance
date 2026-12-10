@@ -578,6 +578,10 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       try {
         const attempts=protocol.accountRequests.length;
         if (resetFixture) {
+          const ownerWorkspace=membership.workspaces[0].id;
+          await resetFixture.query("UPDATE workspaces SET created_at=statement_timestamp()-interval '8 days' WHERE id=$1",[ownerWorkspace]);
+          // The isolated fixture already exercised password reset for the second account earlier.
+          await resetFixture.query("UPDATE auth_rates SET requested_at=statement_timestamp()-interval '3 minutes'");
           await resetFixture.query(`INSERT INTO auth_rates(rate_key,requested_at)
             SELECT $1 || tick, statement_timestamp() FROM generate_series(1, 24 - (
               SELECT count(*)::int FROM auth_rates
@@ -586,16 +590,25 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
           const ordinary=await call("/reset",undefined,"POST",{email:ownerEmail});
           assert.deepEqual(await ordinary.json(),{requested:true});
           assert.equal(protocol.accountRequests.length,attempts);
-          const recognized=(await ownerContext.cookies(origin+"/api/app/reset")).find(cookie=>cookie.name==="open_balance_recovery");
-          assert.ok(recognized?.httpOnly,"a verified sign-in establishes a browser recovery proof");
-          await freshContext.addCookies([recognized]);
+          const openWorkspaces=token=>freshContext.request.get(origin+"/api/app/workspaces",{headers:{authorization:"Bearer "+token}});
+          const resetInBrowser=email=>freshContext.request.post(origin+"/api/app/reset",{data:{email}});
+          assert.equal((await openWorkspaces(outsider)).headers()["set-cookie"],undefined);
+          assert.deepEqual(await (await resetInBrowser(outsiderEmail)).json(),{requested:true});
+          assert.equal(protocol.accountRequests.length,attempts);
+          assert.equal((await openWorkspaces(ownerToken)).status(),200);
+          assert.equal((await openWorkspaces(financeToken)).status(),200);
+          const recognized=(await freshContext.cookies(origin+"/api/app/reset")).find(cookie=>cookie.name==="open_balance_recovery");
+          assert.ok(recognized?.httpOnly,"the browser has a private recovery proof");
+          assert.equal(recognized.value.split("~").length,2,"both established accounts retain their proof in the same browser");
+          assert.deepEqual(await (await resetInBrowser(financeEmail)).json(),{requested:true});
+          assert.equal(protocol.accountRequests.length,attempts+1);
         }
         await fresh.goto(origin);
         await fresh.getByRole("button",{name:"Forgot password?"}).click();
         await fresh.getByLabel("Email address").fill(ownerEmail);
         await fresh.getByRole("button",{name:"Request reset link"}).click();
         await fresh.getByRole("status").filter({hasText:"a reset link has been requested"}).waitFor();
-        assert.equal(protocol.accountRequests.length,attempts+1);
+        assert.equal(protocol.accountRequests.length,attempts+(resetFixture ? 2 : 1));
         reset=actionUrl(findMail(protocol.messages,"Reset",ownerEmail),origin);
       } finally {
         if (resetFixture) {

@@ -32,9 +32,10 @@ async function run(request: Request, context: Context) {
   const actor = await identity(request);
   if (length === 1 && area === "workspaces") {
     if (method === "GET") {
-      const response = json({ workspaces: await listWorkspaces(actor) });
-      if (actor.verified) {
-        const cookie = recoveryBrowserCookie(actor.email);
+      const { workspaces, recoveryEligible } = await listWorkspaces(actor);
+      const response = json({ workspaces });
+      if (actor.verified && recoveryEligible) {
+        const cookie = recoveryBrowserCookie(actor.email, request.headers.get("cookie"));
         if (cookie) response.headers.append("Set-Cookie", cookie);
       }
       return response;

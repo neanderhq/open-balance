@@ -70,9 +70,13 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   let lockTail = Promise.resolve();
   let activeTransactions = 0;
   let maxActive = 0;
-  context.mock.method(Pool.prototype, "query", async sql => {
+  context.mock.method(Pool.prototype, "query", async (sql, [id, address]) => {
     assert.match(sql, /^select w\.id,w\.name,m\.role/);
-    return { rows: [] };
+    assert.match(sql, /w.created_at <= statement_timestamp\(\) - interval '7 days' and lower\(m.email\) = \$2/);
+    assert.equal(address, "recovery-" + id + "@example.test");
+    return { rows: id === "no-workspace" ? [] : [
+      { id: "fixture", name: "Fixture ledger", role: "owner", recovery_eligible: id !== "new" },
+    ] };
   });
   context.mock.method(Pool.prototype, "connect", async () => {
     let inTransaction = false;
@@ -144,11 +148,13 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
     assert.equal(response.status, 200);
     assert.deepEqual(await response.json(), { requested: true });
   }
-  async function recoveryCookie(device) {
+  async function recoveryCookie(device, cookie = "") {
     const response = await GET(new Request("https://example.test/api/app/workspaces", {
-      headers: { authorization: "Bearer fixture-" + device },
+      headers: { authorization: "Bearer fixture-" + device, cookie },
     }), { params: Promise.resolve({ segments: ["workspaces"] }) });
     assert.equal(response.status, 200);
+    const { workspaces } = await response.json();
+    assert.deepEqual(workspaces, device === "no-workspace" ? [] : [{ id: "fixture", name: "Fixture ledger", role: "owner" }]);
     return response.headers.get("set-cookie");
   }
 
@@ -168,14 +174,21 @@ test("reset admission shares a transactional budget, preserves cooldowns, and ex
   assert.equal(inserts, aggregateInserts);
 
   assert.equal(await recoveryCookie("unverified"), null);
+  assert.equal(await recoveryCookie("no-workspace"), null);
+  assert.equal(await recoveryCookie("new"), null);
+  await reset("recovery-new@example.test");
+  assert.equal(calls.length, 24);
   const browserProofs = await Promise.all(Array.from({ length: 7 }, (_, index) => recoveryCookie(index)));
-  assert.match(browserProofs[0], /Path=\/api\/app\/reset; HttpOnly; SameSite=Strict; Secure$/);
+  assert.match(browserProofs[0], /Path=\/api\/app; HttpOnly; SameSite=Strict; Secure$/);
   const cookies = browserProofs.map(proof => proof.split(";", 1)[0]);
   await reset("unrelated@example.test", cookies[0]);
   const modified = cookies[0].slice(0, -1) + (cookies[0].endsWith("a") ? "b" : "a");
   await reset("recovery-0@example.test", modified);
   assert.equal(calls.length, 24);
-  await Promise.all(cookies.slice(0, 6).map((cookie, index) => reset(`recovery-${index}@example.test`, cookie)));
+  const shared = (await recoveryCookie(1, cookies[0])).split(";", 1)[0];
+  await reset("recovery-0@example.test", shared);
+  await reset("recovery-1@example.test", shared);
+  await Promise.all(cookies.slice(2, 6).map((cookie, index) => reset(`recovery-${index + 2}@example.test`, cookie)));
   await reset("recovery-6@example.test", cookies[6]);
   assert.equal(calls.length, 30);
   assert.equal(rows.size, 60);

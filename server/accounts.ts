@@ -12,8 +12,13 @@ import { canUseReservedRecovery } from "./recovery-browser";
 import { email, workspaceInput } from "./validation";
 
 export async function listWorkspaces(actor: Actor) {
-  return (await database().query("select w.id,w.name,m.role from members m join workspaces w on w.id=m.workspace_id " +
-    "where m.uid=$1 and m.active order by w.name,w.id", [actor.uid])).rows;
+  const { rows } = await database().query<{id: string; name: string; role: string; recovery_eligible: boolean}>(
+    "select w.id,w.name,m.role, " +
+    "(w.created_at <= statement_timestamp() - interval '7 days' and lower(m.email) = $2) as recovery_eligible " +
+    "from members m join workspaces w on w.id=m.workspace_id where m.uid=$1 and m.active order by w.name,w.id",
+    [actor.uid, actor.email]);
+  const workspaces = rows.map(({ id, name, role }) => ({ id, name, role }));
+  return { workspaces, recoveryEligible: rows.some(row => row.recovery_eligible) };
 }
 
 export async function createWorkspace(actor: Actor, value: unknown) {
