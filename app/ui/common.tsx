@@ -24,38 +24,42 @@ export function StatusMessage({ children }: { children?: string }) {
   return children ? <p className="rounded-md border bg-muted p-3 text-sm" role="status">{children}</p> : null;
 }
 
-export function Labeled({ label, hint, required, children }: {
-  label: string; hint?: string; required?: boolean; children: (id: string, details: string | undefined) => ReactNode;
+export function Labeled({ label, hint, required, action, children }: {
+  label: string; hint?: string; required?: boolean; action?: ReactNode; children: (id: string, details: string | undefined) => ReactNode;
 }) {
   const id = useId();
   const details = hint ? id + "-details" : undefined;
+  const fieldLabel = <FieldLabel htmlFor={id}>{label}{required && <span aria-hidden="true">*</span>}</FieldLabel>;
   return <Field className="min-w-0">
-    <FieldLabel htmlFor={id}>{label}{required && <span aria-hidden="true">*</span>}</FieldLabel>
+    {action ? <div className="entry-label-row">{fieldLabel}{action}</div> : fieldLabel}
     {children(id, details)}
     {hint && <FieldDescription id={details} className="[overflow-wrap:anywhere]">{hint}</FieldDescription>}
   </Field>;
 }
 
-export function SubmitButton({ pending, children, pendingLabel = "Saving…" }: {
-  pending: boolean; children: ReactNode; pendingLabel?: string;
+export function SubmitButton({ pending, children, pendingLabel = "Saving…", className = "max-md:min-h-11" }: {
+  pending: boolean; children: ReactNode; pendingLabel?: string; className?: string;
 }) {
-  return <Button type="submit" disabled={pending} className="max-md:min-h-11">{pending ? pendingLabel : children}</Button>;
+  return <Button type="submit" disabled={pending} className={className}>{pending ? pendingLabel : children}</Button>;
 }
 
-export function AccessFrame({ title, description, children }: { title: string; description: string; children: ReactNode }) {
+export function AccessFrame({ title, description, children, alternate }: {
+  title: string; description: string; children?: ReactNode; alternate?: ReactNode;
+}) {
   return <main className="entry-layout">
-    <div className="entry-identity">
-      <span className="entry-mark"><ReceiptText aria-hidden="true" size={21} /></span>
-      <span>Open Balance</span>
-    </div>
-    <section className="entry-content" aria-labelledby="entry-title">
-      <div className="space-y-2">
-        <h1 id="entry-title">{title}</h1>
-        <p className="text-sm text-muted-foreground">{description}</p>
+    <div className="entry-column">
+      <div className="entry-identity">
+        <span className="entry-mark"><ReceiptText aria-hidden="true" size={22} /></span>
+        <span>Open Balance</span>
       </div>
-      {children}
-    </section>
-    <div className="entry-footer">Invoicing and collections</div>
+      <section className="entry-card" aria-labelledby="entry-title">
+        <h1 id="entry-title">{title}</h1>
+        <p className="entry-description">{description}</p>
+        {children && <div className="entry-body">{children}</div>}
+        {alternate && <div className="entry-alternate">{alternate}</div>}
+      </section>
+      <p className="entry-footer">Invoicing and collections</p>
+    </div>
   </main>;
 }
 
