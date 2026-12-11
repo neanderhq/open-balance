@@ -66,9 +66,10 @@
     -webkit-font-smoothing: antialiased;
   }
   h1, h2, h3, h4 { font-family: var(--font-heading-family); font-weight: 600; letter-spacing: -0.025em; }
-  h1 { font-size: clamp(1.875rem, 4vw, 2.5rem); line-height: 1.15; }
-  h2 { font-size: 1.5rem; line-height: 1.25; }
-  h3 { font-size: 1.125rem; line-height: 1.4; }
+  /* Family type scale: page title 24/32, section title 16/24, body 14/20. */
+  h1 { font-size: 1.5rem; line-height: 2rem; }
+  h2 { font-size: 1rem; line-height: 1.5rem; letter-spacing: normal; }
+  h3 { font-size: .875rem; line-height: 1.25rem; letter-spacing: normal; }
   button:not(:disabled), [role="button"]:not([aria-disabled="true"]) { cursor: pointer; }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
@@ -79,34 +80,34 @@
   --font-body: "Inter", system-ui, sans-serif;
   --font-heading-family: var(--font-body);
   --body-size: .875rem;
-  --body-leading: 1.55;
+  --body-leading: 1.4286;
   --radius: .625rem;
-  --background: oklch(1 0 0);
-  --foreground: oklch(.145 0 0);
+  --background: #ffffff;
+  --foreground: #171717;
   --card: var(--background);
   --card-foreground: var(--foreground);
   --popover: var(--background);
   --popover-foreground: var(--foreground);
-  --primary: oklch(.205 0 0);
-  --primary-foreground: oklch(.985 0 0);
-  --secondary: oklch(.97 0 0);
+  --primary: #171717;
+  --primary-foreground: #ffffff;
+  --secondary: #f5f5f5;
   --secondary-foreground: var(--primary);
   --muted: var(--secondary);
-  --muted-foreground: oklch(.439 0 0);
+  --muted-foreground: #737373;
   --accent: var(--secondary);
   --accent-foreground: var(--primary);
-  --border: oklch(.922 0 0);
-  --input: oklch(.556 0 0);
-  --ring: var(--input);
-  --destructive: oklch(.51 .205 27.325);
+  --border: #e5e5e5;
+  --input: #e5e5e5;
+  --ring: #a3a3a3;
+  --destructive: #dc2626;
   --destructive-foreground: var(--background);
   --success: #157f3c;
   --success-foreground: #fff;
   --warning: #b25209;
   --warning-foreground: #fff;
   --brand-accent: var(--primary);
-  --primary-hover: color-mix(in oklab, var(--primary) 90%, transparent);
-  --primary-active: color-mix(in oklab, var(--primary) 80%, transparent);
+  --primary-hover: #2e2e2e;
+  --primary-active: #404040;
   --sidebar: oklch(.985 0 0);
   --sidebar-foreground: var(--foreground);
   --sidebar-primary: var(--primary);
@@ -122,6 +123,10 @@
   --chart-5: oklch(.269 0 0);
 }
 .dark {
+  --primary-hover: color-mix(in oklab, var(--primary) 90%, transparent);
+  --primary-active: color-mix(in oklab, var(--primary) 80%, transparent);
+  --input: oklch(1 0 0 / 15%);
+  --ring: oklch(.556 0 0);
   --background: oklch(.145 0 0);
   --foreground: oklch(.985 0 0);
   --card: oklch(.205 0 0);
@@ -156,6 +161,7 @@
   background: #f5f5f5;
 }
 .dark .entry-layout { background: var(--background); }
+.dark .entry-footer { color: var(--muted-foreground); }
 .entry-column {
   display: flex;
   width: min(100%, 440px);
@@ -247,11 +253,48 @@
   border-top: 1px solid var(--border);
 }
 .entry-footer {
-  color: var(--muted-foreground);
+  /* #737373 is 4.3:1 on the grey page; this keeps the tagline at AA. */
+  color: #6b6b6b;
   font-size: 12px;
   line-height: 1.5;
   text-align: center;
 }
+
+/* Neander family spec on the Attio pack: keep its components, align sizes and type.
+   Doubled class so these win over the pack stylesheet, which loads later. */
+.at-pack.at-pack, .at-overlay.at-overlay {
+  --at-control-height: 36px;
+  --at-font-title: 24px;
+  --at-radius-card: calc(var(--radius) + 4px);
+  --at-radius-modal: 16px;
+}
+.at-pack.at-pack .at-page__titles h1 { line-height: 32px; letter-spacing: -0.025em; }
+.at-pack.at-pack .at-section__titles h2,
+.at-pack.at-pack .at-record-page__section h2 {
+  color: var(--foreground);
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+.at-pack.at-pack .at-record-page__section > header { height: 24px; }
+.at-pack.at-pack .at-record-page__section { margin-top: 24px; }
+.at-pack.at-pack .at-record-page__section-body { padding: 24px; border-radius: calc(var(--radius) + 4px); line-height: 20px; }
+.at-pack.at-pack .at-record-page__identity > strong { font-size: 24px; line-height: 32px; font-weight: 600; }
+.at-pack.at-pack [data-slot=select-trigger] { height: 36px; }
+/* Sidebar brand and top bars: 28px mark, 15px/600 name, 8px gap, 56px high. */
+.at-pack.at-pack .at-workspace-rail__workspace-row { height: 56px; }
+.at-pack.at-pack .at-workspace-rail__workspace-trigger { height: 55px; gap: 8px; }
+.at-pack.at-pack .at-workspace-rail__workspace-trigger strong { font-size: 15px; font-weight: 600; }
+.at-pack.at-pack .at-workspace-rail__workspace-trigger--collapsed { height: 56px; }
+.at-pack.at-pack .at-workspace-rail__collapse { height: 55px; }
+.at-pack.at-pack .at-workspace-rail__workspace-trigger .at-workspace-rail__mark { width: 28px; height: 28px; flex-basis: 28px; border-radius: 8px; }
+.at-pack.at-pack .at-main-head,
+.at-pack.at-pack .at-framework__detail-top { height: 56px; min-height: 56px; }
+@media (max-width: 720px) {
+  .at-pack.at-pack .at-page__inner { padding: 16px 16px 24px; gap: 16px; }
+  .at-pack.at-pack .at-record-page__identity > strong { font-size: 20px; line-height: 28px; }
+}
+[data-slot=dialog-content], [data-slot=alert-dialog-content] { border-radius: 16px; }
 
 .at-framework :is(.at-record-page__metadata, .at-framework__record-navigation > button):focus-visible {
   outline: 2px solid var(--ring);
