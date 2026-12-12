@@ -25,6 +25,6 @@ commands:
   install: [pnpm, install, --frozen-lockfile]
   check: [pnpm, run, check]
   test: [pnpm, run, test]
-  verify: [pnpm, run, test:template]
+  verify: [bash, scripts/verify-image.sh, --release]
 seed:
   command: [pnpm, run, seed]

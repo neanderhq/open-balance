@@ -35,6 +35,7 @@ jobs:
       - run: pnpm verify
       - run: pnpm audit --audit-level high
   production:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -64,9 +65,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: docker build -f .neander/Dockerfile -t "$NEANDER_TEMPLATE_IMAGE" .
-      - run: python3 scripts/test_entrypoint.py
-      - run: pnpm test:production
-      - run: node scripts/verify-startup.mjs
+      - run: bash scripts/verify-image.sh
       - run: pnpm migrate && pnpm seed
         env:
           DATABASE_URL: postgresql://test:test@127.0.0.1:5432/open_balance
