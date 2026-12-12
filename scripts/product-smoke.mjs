@@ -391,7 +391,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
     try {
       stage("Owner opens Open Balance");
       await owner.goto(origin);
-      await owner.getByRole("heading",{name:"Sign in to Open Balance"}).waitFor();
+      await owner.getByRole("heading",{name:"Welcome back"}).waitFor();
       await audit(owner,"01-entry");
       const refusedTarget = await call("/reset",undefined,"POST",{email:"outside-allowlist@example.test"});
       assert.deepEqual(await refusedTarget.json(),{requested:true});

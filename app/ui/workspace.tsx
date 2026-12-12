@@ -116,7 +116,7 @@ function InvoiceHistory({ path,user }: { path:string; user:User }) {
   }, [path,user]);
   useEffect(() => { void Promise.resolve().then(load); }, [load]);
   return <div className="space-y-4">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">Invoice activity</h2><Button variant="outline" className="max-md:min-h-11" onClick={() => void load()}>Refresh activity</Button></div>
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-base font-semibold">Invoice activity</h2><Button variant="outline" className="max-md:min-h-11" onClick={() => void load()}>Refresh activity</Button></div>
     <ErrorMessage>{error}</ErrorMessage>
     {!detail && !error && <p role="status">Loading activity…</p>}
     {detail && <><ol className="space-y-3">
@@ -219,7 +219,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
     workspaces: workspaces.map(workspace => ({ id: workspace.id, name: workspace.name, initials: workspace.name.slice(0,2).toUpperCase() })),
     pages: [
       { id:"create", label:"New invoice", icon:"plus", title:"New invoice", description:"Save an itemized draft, then review the billing recipient before sending.", content:
-        <AttioCard><InvoiceForm customers={data.customers} onCustomer={() => open({ type:"customer" })} onSave={startNewInvoice} /></AttioCard> },
+        <AttioCard padding={6}><InvoiceForm customers={data.customers} onCustomer={() => open({ type:"customer" })} onSave={startNewInvoice} /></AttioCard> },
       { id:"exports",label:"Reconciliation",icon:"download",title:"Reconciliation",description:"Export invoice and payment data for your accounting system. Join the files by invoice reference.",content:<ExportPanel path={path} user={user} /> },
       ...(workspace.role === "owner" ? [{ id:"billing-settings",label:"Workspace settings",icon:"settings" as const,title:"Workspace settings",
         content:<Settings path={path} workspace={workspace} user={user} demo={demo} refresh={refresh} /> }] : []),

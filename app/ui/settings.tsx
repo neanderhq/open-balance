@@ -22,9 +22,9 @@ export function ExportPanel({ path, user }: { path: string; user: User }) {
   return <AttioStack gap={4}>
     <ErrorMessage focusOnError>{status.error}</ErrorMessage>
     <StatusMessage>{status.notice}</StatusMessage>
-    <AttioCard><div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+    <AttioCard padding={6}><div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
       <div>
-        <h2 className="text-sm font-semibold">Invoice records</h2>
+        <h2 className="text-base font-semibold">Invoice records</h2>
         <p className="finance-subtext">Issued invoices with customer, dates, currency, amount and status.</p>
       </div>
       <Button disabled={status.pending} className="max-md:min-h-11" variant="outline" onClick={() => void status.run(async () => {
@@ -32,9 +32,9 @@ export function ExportPanel({ path, user }: { path: string; user: User }) {
         status.setNotice("Invoice CSV downloaded.");
       })}><Download aria-hidden="true" /> Download invoices</Button>
     </div></AttioCard>
-    <AttioCard><div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
+    <AttioCard padding={6}><div className="flex flex-col items-start justify-between gap-4 sm:flex-row sm:items-center">
       <div>
-        <h2 className="text-sm font-semibold">External payment records</h2>
+        <h2 className="text-base font-semibold">External payment records</h2>
         <p className="finance-subtext">Payments include the invoice reference and the payment date, method and reference.</p>
       </div>
       <Button disabled={status.pending} className="max-md:min-h-11" variant="outline" onClick={() => void status.run(async () => {
@@ -57,7 +57,7 @@ export function Settings({ path, workspace, user, demo, refresh }: { path: strin
 function BillingSettings({ path, workspace, user, refresh }: { path: string; workspace: Workspace; user: User; refresh: () => Promise<void> }) {
   const status = useSubmission();
   return <AttioSection title="Billing identity" description="Customers see this name and reply address on new invoices.">
-    <AttioCard><form className="space-y-4" onSubmit={event => {
+    <AttioCard padding={6}><form className="space-y-4" onSubmit={event => {
       const values = Object.fromEntries(new FormData(event.currentTarget));
       status.submit(event, async () => {
         await request(path, user, "PATCH", values);
@@ -80,7 +80,7 @@ function ReminderSettings({ path, workspace, user, refresh }: { path: string; wo
   const [enabled,setEnabled] = useState(workspace.reminders_enabled);
   const [days,setDays] = useState(workspace.reminder_days.join(", "));
   return <AttioSection title="Overdue reminders" description="Send the original PDF to the invoice’s billing recipient. Reminders end as soon as Finance records payment.">
-    <AttioCard><form className="space-y-4" onSubmit={event => status.submit(event, async () => {
+    <AttioCard padding={6}><form className="space-y-4" onSubmit={event => status.submit(event, async () => {
       const offsets = days.split(",").map(value => value.trim()).filter(Boolean);
       if (offsets.some(value => !/^\d+$/.test(value))) throw new Error("Enter whole numbers separated by commas.");
       await request(path + "/policy",user,"PATCH",{ days:offsets.map(Number), enabled });
@@ -115,7 +115,7 @@ function TeamSettings({ path, user }: { path: string; user: User }) {
   useEffect(() => { void Promise.resolve().then(load); }, [load]);
 
   return <AttioSection title="Team" description="Finance can issue invoices, record payments and export records. Owners manage team access and settings.">
-    <AttioCard><div className="space-y-4">
+    <AttioCard padding={6}><div className="space-y-4">
       <form className="space-y-3" onSubmit={event => {
         const form = event.currentTarget;
         const email = new FormData(form).get("email");
@@ -164,7 +164,7 @@ function TeamSettings({ path, user }: { path: string; user: User }) {
 function DemoSettings({ path, user, workspace, refresh }: { path: string; user: User; workspace: Workspace; refresh: () => Promise<void> }) {
   const status = useSubmission();
   return <AttioSection title="Fictional examples" description="Load example customers and invoices in four statuses. Examples cannot send email.">
-    <AttioCard><div className="space-y-3">
+    <AttioCard padding={6}><div className="space-y-3">
       <ErrorMessage focusOnError>{status.error}</ErrorMessage>
       <Button variant="outline" disabled={workspace.demo_loaded || status.pending} className="max-md:min-h-11" onClick={() => void status.run(async () => {
         await request(path + "/demo", user, "POST");
