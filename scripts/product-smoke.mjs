@@ -10,13 +10,19 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import pg from "pg";
-import { freePort } from "./test-server.mjs";
+import { assertStartupReadiness, freePort } from "./test-server.mjs";
 
 const password = "fictional-acceptance-1";
 const ownerEmail = "owner@example.test";
 const financeEmail = "finance@example.test";
 const billingEmail = "billing@example.test";
 const outsiderEmail = "outsider@example.test";
+const freshEmail = "verification-fixture@example.test";
+const quotaRecipients = [
+  freshEmail, "invoice-one@example.test", "invoice-two@example.test", "retry-denied@example.test",
+  "retry-allowed@example.test", "invite-denied@example.test", "independent@example.test",
+];
+const testRecipients = [ownerEmail, financeEmail, billingEmail, outsiderEmail, ...quotaRecipients];
 const workspaceName = "Cobalt Stair Studio";
 const customerName = "Écoute — 東京 — <Harbor & Finch> Analytics";
 const longCustomer = "Málaga <Finance & Operations> — " + "SociétéInternationale".repeat(4);
@@ -42,8 +48,9 @@ async function readRequest(request) {
 }
 
 async function protocolServer(native) {
-  const recipients = new Set([ownerEmail,financeEmail,billingEmail,outsiderEmail]);
+  const recipients = new Set(testRecipients);
   const messages = [];
+  const submissions = [];
   const objects = new Map();
   const accountRequests = [];
   let loseAccountResponse = false;
@@ -89,6 +96,7 @@ async function protocolServer(native) {
         assert.equal(data.Destination.ToAddresses.length,1);
         assert.ok(recipients.has(data.Destination.ToAddresses[0]),"Unexpected envelope recipient");
         assert.equal(data.FromEmailAddress,"sender@example.test");
+        submissions.push(data);
         const state = outcome;
         outcome = "accepted";
         if (state === "rejected") return sendJson(response,400,{message:"Controlled SES rejection"},{"x-amzn-errortype":"MessageRejected"});
@@ -137,7 +145,7 @@ async function protocolServer(native) {
   await new Promise((resolve,reject) => server.listen(0,"127.0.0.1",resolve).once("error",reject));
   return {
     url:"http://127.0.0.1:" + server.address().port,
-    messages, objects, accountRequests, get schedule() { return schedule; },
+    messages, submissions, objects, accountRequests, get schedule() { return schedule; },
     fail: state => { outcome = state; },
     failAccountResponse: () => { loseAccountResponse = true; },
     close: () => new Promise(resolve => server.close(resolve)),
@@ -204,7 +212,15 @@ async function firebaseFixture() {
       assert.ok(code);
       return code;
     };
-    return {url,project,tenant,tokenFor,accountCode,close};
+    const signUp = async email => {
+      const response = await fetch(url+"/identitytoolkit.googleapis.com/v1/accounts:signUp?key=open-balance-fixture", {
+        method:"POST",headers:{"content-type":"application/json"},
+        body:JSON.stringify({email,password,tenantId:tenant,returnSecureToken:true}),
+      });
+      assert.equal(response.status,200);
+      return (await response.json()).idToken;
+    };
+    return {url,project,tenant,tokenFor,accountCode,signUp,close};
   } catch (error) {
     await close();
     throw error;
@@ -334,7 +350,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
     OPEN_BALANCE_TICK_ARN:"arn:aws:lambda:ap-south-1:000000000000:function:fixture",
     GOOGLE_CLOUD_PROJECT:"open-balance-fixture",NEANDER_STORAGE_BUCKET:"open-balance-fixture",
     STORAGE_EMULATOR_HOST:new URL("/storage/v1",containerUrl(protocol.url)).href,
-    OPEN_BALANCE_TEST_RECIPIENTS:[ownerEmail,financeEmail,billingEmail,outsiderEmail].join(","),OPEN_BALANCE_DEMO:"1",
+    OPEN_BALANCE_TEST_RECIPIENTS:testRecipients.join(","),OPEN_BALANCE_DEMO:"1",
   };
   const call = async (uri, token, method="GET", body) => await fetch(origin+"/api/app"+uri,{
     method,headers:{ ...(token?{authorization:"Bearer "+token}:{}), ...(body!==undefined?{"content-type":"application/json"}:{}) },
@@ -346,6 +362,150 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
     const res = await fetch(origin+"/api/jobs/tick",{method:"POST",headers:{authorization:"Bearer "+token}});
     assert.equal(res.status,200);
   };
+  async function withDatabase(work) {
+    const db = new pg.Client({connectionString:databaseUrl});
+    await db.connect();
+    try { return await work(db); }
+    finally { await db.end(); }
+  }
+
+  async function setUsage(db, scope, count) {
+    await db.query(`insert into delivery_limits(scope,submissions) values ($1,array_fill(now(),array[$2::int]))
+      on conflict (scope) do update set submissions=excluded.submissions`, [scope,count]);
+  }
+
+  async function verifyOutboxStartup(owner) {
+    await assertStartupReadiness(origin,200);
+    assert.equal(protocol.schedule?.State,"ENABLED");
+    await withDatabase(async db => {
+      await setUsage(db,"send:account-email",60);
+      const [response] = await Promise.all([
+        owner.waitForResponse(reply=>new URL(reply.url()).pathname==="/api/app/verify"),
+        register(owner,ownerEmail),
+      ]);
+      assert.equal(response.status(),200);
+      assert.equal(protocol.submissions.length,0);
+      const result = await db.query("select state,attempts,available_at>now() as deferred from outbox where kind='verify'");
+      assert.deepEqual(result.rows,[{state:"queued",attempts:0,deferred:true}]);
+      assert.equal((await db.query("select count(*)::int as count from workspaces where reminders_enabled")).rows[0].count,0);
+
+      // Advance only the synthetic quota history and the corresponding delivery's clock.
+      await setUsage(db,"send:account-email",0);
+      await db.query("update outbox set available_at=now() where kind='verify'");
+      await tick();
+      findMail(protocol.messages,"Verify",ownerEmail);
+      assert.equal(protocol.submissions.length,1);
+    });
+  }
+
+  async function verifyWorkspaceLimits({workspace, ownerToken, otherToken, financeToken}) {
+    const [, firstRecipient, secondRecipient, deniedRetry, allowedRetry, deniedInvite, independent] = quotaRecipients;
+    const otherMembership = await call("/workspaces",otherToken).then(response=>response.json());
+    const otherWorkspace = "/workspaces/" + otherMembership.workspaces[0].id;
+    const allowFinance = await call(otherWorkspace+"/team",otherToken,"POST",{email:financeEmail});
+    assert.equal(allowFinance.status,200);
+    const inviteLink = new URL(actionUrl(findMail(protocol.messages,"Join ",financeEmail),origin));
+    const invite = new URLSearchParams(inviteLink.hash.slice(1)).get("invite");
+    assert.equal((await call("/accept-invite",financeToken,"POST",{token:invite})).status,200);
+
+    async function issueOverdue(path, recipient, delivery = "accepted") {
+      const customer = await call(path+"/customers",financeToken,"POST",{
+        name:"Fictional quota customer",billingEmail:recipient,billingAddress:"",
+      });
+      assert.equal(customer.status,200);
+      const draft = await call(path+"/invoices",financeToken,"POST",{
+        key:randomUUID(),customerId:(await customer.json()).id,issueDate:dates(-4),dueDate:dates(-2),currency:"USD",
+        lines:[{description:"Fictional service",unitPrice:"10.00",quantity:"1"}],
+      });
+      assert.equal(draft.status,200);
+      const {id} = await draft.json();
+      const response = await call(path+"/invoices/"+id+"/issue",financeToken,"POST",{version:1,recipient});
+      assert.equal(response.status,200);
+      assert.equal((await response.json()).invoice.delivery,delivery);
+      return id;
+    }
+
+    const firstInvoice = await issueOverdue(workspace,firstRecipient);
+    const secondInvoice = await issueOverdue(otherWorkspace,secondRecipient);
+    protocol.fail("rejected");
+    const rejectedInvoice = await issueOverdue(workspace,billingEmail,"rejected");
+    assert.equal((await call(otherWorkspace+"/policy",otherToken,"PATCH",{enabled:true,days:[1]})).status,200);
+    const workspaceId = workspace.split("/").at(-1);
+
+    await withDatabase(async db => {
+      const {rows:[finance]} = await db.query("select uid from members where workspace_id=$1 and email=$2", [workspaceId,financeEmail]);
+      const workspaceAdmission = "queue:workspace:"+workspaceId;
+      const workspaceDispatch = "send:workspace:"+workspaceId;
+      const actorAdmission = "queue:initiator:"+finance.uid;
+      const actorDispatch = "send:initiator:"+finance.uid;
+      const inviteState = async recipient => (await db.query(`select o.state,o.attempts,o.available_at,o.initiator_uid
+        from outbox o join invites i on i.id=o.invite_id where i.workspace_id=$1 and i.email=$2`,
+        [workspaceId,recipient])).rows[0];
+      const rejectedInvoiceState = async () => (await db.query(
+        "select state,attempts,available_at,initiator_uid from outbox where invoice_id=$1 and kind='invoice'",
+        [rejectedInvoice])).rows[0];
+      const inviteRecipient = email => call(workspace+"/team",ownerToken,"POST",{email});
+      const reminderStates = async () => (await db.query(`select invoice_id,state,attempts from outbox
+        where kind='reminder' and invoice_id=any($1::uuid[]) order by invoice_id`,[[firstInvoice,secondInvoice]])).rows;
+
+      protocol.fail("rejected");
+      assert.equal((await (await inviteRecipient(deniedRetry)).json()).state,"rejected");
+      const rejected = await inviteState(deniedRetry);
+      await setUsage(db,workspaceAdmission,18);
+      await setUsage(db,workspaceDispatch,18);
+      protocol.fail("rejected");
+      assert.equal((await (await inviteRecipient(allowedRetry)).json()).state,"rejected");
+      assert.equal((await (await inviteRecipient(allowedRetry)).json()).state,"accepted");
+      const capped = protocol.submissions.length;
+      assert.equal((await inviteRecipient(deniedInvite)).status,429);
+      assert.equal(await inviteState(deniedInvite),undefined);
+      assert.equal((await inviteRecipient(deniedRetry)).status,429);
+      assert.deepEqual(await inviteState(deniedRetry),rejected);
+      const rejectedDelivery = await rejectedInvoiceState();
+      assert.equal((await call(workspace+"/invoices/"+rejectedInvoice+"/retry",ownerToken,"POST")).status,429);
+      assert.deepEqual(await rejectedInvoiceState(),rejectedDelivery);
+
+      await db.query("update invoices set sent_at=now()-interval '1 minute' where id=any($1::uuid[])",[[firstInvoice,secondInvoice]]);
+      await setUsage(db,actorAdmission,30);
+      await tick();
+      assert.deepEqual(await reminderStates(),[]);
+      assert.equal(protocol.submissions.length,capped);
+
+      // Restore admission while keeping the workspace and initiating-account dispatch
+      // budgets full. The tick can enqueue both reminders, but cannot submit either.
+      await setUsage(db,workspaceAdmission,19);
+      await setUsage(db,actorAdmission,28);
+      await setUsage(db,actorDispatch,30);
+      await tick();
+      assert.deepEqual(await reminderStates(),[firstInvoice,secondInvoice].sort().map(invoice_id=>({
+        invoice_id,state:"queued",attempts:0,
+      })));
+      assert.equal(protocol.submissions.length,capped);
+      assert.equal((await call(otherWorkspace+"/team",otherToken,"POST",{email:independent})).status,200);
+      findMail(protocol.messages,"Join ",independent);
+      const freshToken = await native.signUp(freshEmail);
+      assert.deepEqual(await call("/verify",freshToken,"POST",{}).then(response=>response.json()),{requested:true});
+      assert.deepEqual(await call("/reset",null,"POST",{email:freshEmail}).then(response=>response.json()),{requested:true});
+      findMail(protocol.messages,"Verify",freshEmail);
+      findMail(protocol.messages,"Reset",freshEmail);
+
+      // Release only the account cap. Its reminder in the other workspace can
+      // resume, while the first workspace is still independently capped.
+      await setUsage(db,actorDispatch,0);
+      await db.query("update outbox set available_at=now() where kind='reminder' and invoice_id=any($1::uuid[])",[[firstInvoice,secondInvoice]]);
+      await tick();
+      findMail(protocol.messages,"Overdue invoice",secondRecipient);
+      assert.equal((await reminderStates()).find(row=>row.invoice_id===firstInvoice).state,"queued");
+      assert.equal(protocol.submissions.filter(mail=>mail.Destination.ToAddresses[0]===firstRecipient).length,1);
+
+      await setUsage(db,workspaceDispatch,0);
+      await db.query("update outbox set available_at=now() where kind='reminder' and invoice_id=$1",[firstInvoice]);
+      await tick();
+      findMail(protocol.messages,"Overdue invoice",firstRecipient);
+      assert.ok((await reminderStates()).every(row=>row.state==="accepted" && row.attempts===1));
+    });
+  }
+
   async function navigate(page, name) {
     const navigation = page.getByRole("button",{name:"Open navigation",exact:true});
     if (await navigation.isVisible()) {
@@ -399,7 +559,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       assert.deepEqual(await missingAccount.json(),{requested:true});
       assert.deepEqual(protocol.accountRequests,[{purpose:"reset",email:outsiderEmail}]);
       assert.equal(protocol.messages.length,0);
-      await register(owner,ownerEmail);
+      await verifyOutboxStartup(owner);
       await verifyAccount(owner,protocol.messages,origin,ownerEmail);
       await owner.getByRole("heading",{name:"Create a workspace"}).waitFor();
       stage("Owner sets up a workspace");
@@ -671,6 +831,8 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       const blockedDraft=(await call(workspace+"/invoices",refreshedOwner,"POST",{...newDraft,customerId:blocked,key:randomUUID()}).then(res=>res.json())).id;
       assert.equal((await call(workspace+"/invoices/"+blockedDraft+"/issue",refreshedOwner,"POST",{version:1,recipient:"unapproved@example.test"})).status,422);
       assert.equal((await call(workspace+"/invoices/"+blockedDraft,refreshedOwner).then(res=>res.json())).invoice.number,null);
+      await verifyWorkspaceLimits({workspace,ownerToken:refreshedOwner,otherToken:outsider,financeToken});
+
       const team=await call(workspace+"/team",refreshedOwner).then(res=>res.json());
       const member=team.members.find(row=>row.email===financeEmail);
       assert.equal((await call(workspace+"/team/"+member.uid,refreshedOwner,"DELETE")).status,200);

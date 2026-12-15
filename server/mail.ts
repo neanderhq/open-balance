@@ -69,14 +69,17 @@ export function readPayload(encoded: string): Mail {
 }
 
 export async function enqueue(client: PoolClient, data: {
-  key: string; kind: MailKind; mail: Mail; workspaceId?: string; invoiceId?: string; inviteId?: string;
+  key: string; mail: Mail; invoiceId?: string; inviteId?: string;
   offset?: number; expires?: Date;
-}) {
+} & (
+  { kind: "verify" | "reset"; workspaceId?: never; initiatorUid?: never } |
+  { kind: "invite" | "invoice" | "reminder"; workspaceId: string; initiatorUid: string }
+)) {
   requireRecipient(data.mail.recipient);
-  return (await one<{ id: string }>(client, "insert into outbox(delivery_key,kind,payload,workspace_id,invoice_id,offset_days,invite_id,expires_at) " +
-    "values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (delivery_key) do nothing returning id",
+  return (await one<{ id: string }>(client, "insert into outbox(delivery_key,kind,payload,workspace_id,invoice_id,offset_days,invite_id,expires_at,initiator_uid) " +
+    "values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict (delivery_key) do nothing returning id",
     [data.key, data.kind, encrypt(data.mail), data.workspaceId ?? null, data.invoiceId ?? null, data.offset ?? null,
-      data.inviteId ?? null, data.expires ?? null]))?.id;
+      data.inviteId ?? null, data.expires ?? null, data.initiatorUid ?? null]))?.id;
 }
 
 let ses: SESv2Client | undefined;

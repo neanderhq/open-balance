@@ -9,6 +9,7 @@ import { dispatch, invoiceMail } from "./deliveries";
 import { ensurePdf, type Snapshot } from "./documents";
 import { HttpError, privateHeaders } from "./http";
 import { enqueue } from "./mail";
+import { requireAdmission } from "./mail-limits";
 import { ensureSchedule } from "./scheduler";
 import { createInvoice, customerInput, invoiceAmounts, paymentInput, policyInput, updateInvoice, type InvoiceInput, workspaceInput } from "./validation";
 
@@ -145,15 +146,16 @@ export async function issueInvoice(actor: Actor, workspaceId: string, invoiceId:
     }
     if (invoice.version !== version || invoice.recipient !== recipient) throw new HttpError(409, "The draft or billing contact changed. Reopen it and review before sending.");
     requireRecipient(invoice.recipient);
+    await requireAdmission(client, workspaceId, actor.uid);
     const counter = await one<{ number: number }>(client,
       "update workspaces set next_invoice=next_invoice+1 where id=$1 returning next_invoice-1 as number", [workspaceId]);
     const snapshot: Snapshot = { seller: workspace.name, replyTo: workspace.billing_email, customer: invoice.customer, recipient: invoice.recipient,
       address: invoice.billing_address, issueDate: invoice.issue_date, dueDate: invoice.due_date, currency: invoice.currency, total: invoice.total_minor,
       lines: invoice.lines, notes: invoice.notes, number: counter.number };
-    await client.query("update invoices set number=$3,snapshot=$4,finalized_at=now(),version=version+1 where workspace_id=$1 and id=$2",
-      [workspaceId,invoiceId,counter.number,JSON.stringify(snapshot)]);
+    await client.query("update invoices set number=$3,snapshot=$4,finalized_at=now(),version=version+1,issued_by=$5 where workspace_id=$1 and id=$2",
+      [workspaceId,invoiceId,counter.number,JSON.stringify(snapshot),actor.uid]);
     await logActivity(client, workspaceId, invoiceId, "invoice-queued", actor.email, "Delivery to " + invoice.recipient);
-    return await enqueue(client, { key: "invoice:" + workspaceId + ":" + invoiceId, kind: "invoice", workspaceId, invoiceId, mail: invoiceMail(snapshot) });
+    return await enqueue(client, { key: "invoice:" + workspaceId + ":" + invoiceId, kind: "invoice", workspaceId, initiatorUid: actor.uid, invoiceId, mail: invoiceMail(snapshot) });
   });
   if (deliveryId) await dispatch(deliveryId);
   return await invoiceDetail(actor, workspaceId, invoiceId);
@@ -164,9 +166,10 @@ export async function retryInvoice(actor: Actor, workspaceId: string, invoiceId:
     await access(client, actor, workspaceId, false, true);
     const invoice = await one<{ id: string }>(client, "select id from invoices where workspace_id=$1 and id=$2 for update", [workspaceId,invoiceId]);
     if (!invoice) throw new HttpError(404, "Invoice unavailable.");
-    const row = await one<{ id: string }>(client, "update outbox set state='queued',available_at=now(),attempts=0 " +
-      "where workspace_id=$1 and invoice_id=$2 and kind='invoice' and state='rejected' returning id", [workspaceId,invoiceId]);
+    const row = await one<{ id: string }>(client, "update outbox set state='queued',available_at=now(),attempts=0,initiator_uid=$3 " +
+      "where workspace_id=$1 and invoice_id=$2 and kind='invoice' and state='rejected' returning id", [workspaceId,invoiceId,actor.uid]);
     if (!row) throw new HttpError(409, "Only a confirmed rejection can be retried.");
+    await requireAdmission(client, workspaceId, actor.uid);
     await logActivity(client, workspaceId, invoiceId, "invoice-retry", actor.email);
     return row.id;
   });

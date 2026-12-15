@@ -1,9 +1,10 @@
 import journal from "../drizzle/meta/_journal.json";
 import { database } from "./db";
+import { ensureOutboxSchedule } from "./scheduler";
 
 const tables = [
   "workspaces", "members", "invites", "customers", "invoices",
-  "payments", "activity", "outbox", "auth_rates", "demo_catalog",
+  "payments", "activity", "outbox", "auth_rates", "demo_catalog", "delivery_limits",
 ];
 
 export async function dependenciesReady() {
@@ -36,8 +37,14 @@ export function startReadiness() {
 
 async function checkStartup() {
   if (await dependenciesReady()) {
-    startup.ready = true;
-    return;
+    try {
+      // Queued mail needs a dispatcher even on deployments with no reminder policy.
+      await ensureOutboxSchedule();
+      startup.ready = true;
+      return;
+    } catch {
+      console.error("Open Balance outbox scheduler registration failed");
+    }
   }
   setTimeout(() => void checkStartup(), 1_000).unref();
 }

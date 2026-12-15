@@ -8,6 +8,7 @@ import { database, logActivity, one, transaction } from "./db";
 import { dispatch } from "./deliveries";
 import { HttpError } from "./http";
 import { composeMail, enqueue } from "./mail";
+import { requireAdmission } from "./mail-limits";
 import { email, workspaceInput } from "./validation";
 
 export async function listWorkspaces(actor: Actor) {
@@ -81,10 +82,13 @@ export async function inviteFinance(actor: Actor, workspaceId: string, value: un
       [workspaceId, data.email]);
     if (pending) {
       if (pending.state === "rejected") {
-        await client.query("update outbox set state='queued',available_at=now(),attempts=0 where id=$1 and state='rejected'", [pending.delivery_id]);
+        const retried = await client.query("update outbox set state='queued',available_at=now(),attempts=0,initiator_uid=$2 " +
+          "where id=$1 and state='rejected'", [pending.delivery_id, actor.uid]);
+        if (retried.rowCount) await requireAdmission(client, workspaceId, actor.uid);
       }
       return pending.delivery_id;
     }
+    await requireAdmission(client, workspaceId, actor.uid);
     const token = randomBytes(32).toString("base64url");
     const expiry = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
     const created = await one<{ id: string }>(client,
@@ -92,7 +96,7 @@ export async function inviteFinance(actor: Actor, workspaceId: string, value: un
       [workspaceId, data.email, createHash("sha256").update(token).digest(), expiry]);
     const url = origin() + "/#invite=" + token;
     await logActivity(client, workspaceId, null, "finance-invited", actor.email, data.email);
-    return await enqueue(client, { key: "invite:" + created.id, kind: "invite", workspaceId, inviteId: created.id, expires: expiry,
+    return await enqueue(client, { key: "invite:" + created.id, kind: "invite", workspaceId, initiatorUid: actor.uid, inviteId: created.id, expires: expiry,
       mail: composeMail({
         recipient: data.email,
         subject: "Join " + workspace.name + " in Open Balance",

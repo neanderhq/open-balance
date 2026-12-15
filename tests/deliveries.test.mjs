@@ -18,6 +18,8 @@ const hook = registerHooks({
       target = 'data:text/javascript,export async function access() { return { name: "Test workspace", billing_email: "billing@example.test" }; }';
     } else if (context.parentURL === billingURL && specifier === "./scheduler") {
       target = 'data:text/javascript,export async function ensureSchedule() { throw new Error("Unexpected scheduler call"); }';
+    } else if (specifier === "./mail-limits" && context.parentURL?.startsWith(serverRoot)) {
+      target = 'data:text/javascript,export const reserveDispatch = async () => null; export const reserveAdmission = reserveDispatch; export const requireAdmission = reserveDispatch; export const reminderCapacity = "true";';
     } else if (context.parentURL?.startsWith(serverRoot) && specifier.startsWith("./")) {
       target = specifier === "./documents"
         ? 'data:text/javascript,export async function ensurePdf() { return Buffer.from("pdf"); }'
@@ -48,14 +50,14 @@ async function mockClaimedReminder(context) {
   });
   const row = {
     id: randomUUID(), workspace_id: randomUUID(), invoice_id: randomUUID(),
-    kind: "reminder", offset_days: 3, attempts: 1, state: "queued",
+    kind: "reminder", initiator_uid: "test-user", offset_days: 3, attempts: 1, state: "queued",
   };
   const snapshot = { number: 1 };
   await enqueue({ query: async (_sql, args) => {
     row.payload = args[2];
     return { rows: [{ id: row.id }] };
   } }, {
-    key: row.id, kind: row.kind, workspaceId: row.workspace_id, invoiceId: row.invoice_id, offset: row.offset_days,
+    key: row.id, kind: row.kind, workspaceId: row.workspace_id, initiatorUid: row.initiator_uid, invoiceId: row.invoice_id, offset: row.offset_days,
     mail: { recipient, subject: "Reminder", text: "Reminder", html: "<p>Reminder</p>" },
   });
 
@@ -74,6 +76,19 @@ async function mockClaimedReminder(context) {
   return { row, snapshot };
 }
 
+function mockSubmissionStart(sql, args, row) {
+  if (sql.startsWith("select o.workspace_id")) {
+    assert.deepEqual(args, [row.id, row.attempts]);
+    assert.equal(row.state, "processing");
+    return { rows: [{ workspace_id: row.workspace_id, uid: row.initiator_uid }] };
+  }
+  if (sql.startsWith("update outbox set state='submitting'")) {
+    assert.deepEqual(args, [row.id]);
+    row.state = "submitting";
+    return { rowCount: 1 };
+  }
+}
+
 test("a committed reminder pause cancels a claimed delivery before SES submission", async context => {
   const { row, snapshot } = await mockClaimedReminder(context);
   const send = context.mock.method(SESv2Client.prototype, "send", async () => ({ MessageId: "test" }));
@@ -85,6 +100,8 @@ test("a committed reminder pause cancels a claimed delivery before SES submissio
   context.mock.method(pg.Pool.prototype, "connect", async () => ({
     release() {},
     async query(sql, args) {
+      const submitting = mockSubmissionStart(sql, args, row);
+      if (submitting) return submitting;
       if (sql === "begin" || sql === "commit" || sql.startsWith("set local")) return;
       if (sql === "select id from workspaces where id=$1 for share") {
         locks.push("workspace");
@@ -128,7 +145,9 @@ test("a failed reminder workspace lock requeues the claim before SES submission"
   context.mock.method(pg.Pool.prototype, "connect", async () => ({
     release() {},
     async query(sql, args) {
-      if (sql === "begin" || sql === "rollback" || sql.startsWith("set local")) return;
+      const submitting = mockSubmissionStart(sql, args, row);
+      if (submitting) return submitting;
+      if (sql === "begin" || sql === "commit" || sql === "rollback" || sql.startsWith("set local")) return;
       assert.equal(sql, "select id from workspaces where id=$1 for share");
       assert.deepEqual(args, [row.workspace_id]);
       locks.push(row.state);
@@ -150,7 +169,9 @@ test("a reminder already accepted by SES is held when its database write fails",
   const transaction = context.mock.method(pg.Pool.prototype, "connect", async () => ({
     release() {},
     async query(sql, args) {
-      if (sql === "begin" || sql.startsWith("set local")) return;
+      const submitting = mockSubmissionStart(sql, args, row);
+      if (submitting) return submitting;
+      if (sql === "begin" || sql === "commit" || sql.startsWith("set local")) return;
       if (sql === "rollback") {
         events.push("rolled back");
         return;
@@ -177,7 +198,7 @@ test("a reminder already accepted by SES is held when its database write fails",
 
   await dispatch(row.id);
   assert.equal(row.state, "unknown");
-  assert.equal(transaction.mock.callCount(), 1);
+  assert.equal(transaction.mock.callCount(), 2);
   assert.equal(send.mock.callCount(), 1);
 });
 
@@ -201,6 +222,8 @@ test("a reminder pause waits for the submission transaction to commit", async co
     const client = {
       release() {},
       async query(sql, args) {
+        const submitting = mockSubmissionStart(sql, args, row);
+        if (submitting) return submitting;
         if (sql === "begin" || sql.startsWith("set local")) return;
         if (sql === "commit" || sql === "rollback") {
           if (workspaceLockOwner === client) {
