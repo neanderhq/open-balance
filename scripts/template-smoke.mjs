@@ -51,7 +51,25 @@ function environmentLines(environment) {
   }).join("\n") + "\n";
 }
 
-async function restart() {
+async function start({ desktopPreview = false } = {}) {
+  const environment = { ...fixture.environment, ...(desktopPreview ? { OPEN_BALANCE_LOCAL_AUTH_URL: "" } : {}) };
+  containerAttempted = true;
+  await docker("docker", [
+    "run", "--detach", "--pull=never", "--init", "--name", appContainer,
+    "--mount", `type=bind,source=${bundle},target=/run/secrets/neander_environment,readonly`,
+    ...networking,
+    ...Object.entries(environment).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
+    image,
+  ], { timeout: 60_000 });
+  await waitReady(origin);
+  await expectReadyDatabase();
+}
+
+async function restart({ desktopPreview = false } = {}) {
+  if (desktopPreview) {
+    await docker("docker", ["rm", "--force", appContainer], { timeout: 30_000 });
+    return start({ desktopPreview });
+  }
   await docker("docker", ["restart", "--time", "5", appContainer], { timeout: 30_000 });
   await waitReady(origin);
   await expectReadyDatabase();
@@ -70,16 +88,7 @@ try {
     OPEN_BALANCE_ORIGIN: origin,
     OPEN_BALANCE_RUNTIME_SECRET: runtimeSecret,
   }), { mode: 0o444 });
-  containerAttempted = true;
-  await docker("docker", [
-    "run", "--detach", "--pull=never", "--init", "--name", appContainer,
-    "--mount", `type=bind,source=${bundle},target=/run/secrets/neander_environment,readonly`,
-    ...networking,
-    ...Object.entries(fixture.environment).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
-    image,
-  ], { timeout: 60_000 });
-  await waitReady(origin);
-  await expectReadyDatabase();
+  await start();
   const entry = await fetch(origin, { signal: AbortSignal.timeout(5_000) });
   assert.ok(entry.ok, "The built image serves the normal public entry.");
   assert.match(entry.headers.get("content-type"), /^text\/html/);

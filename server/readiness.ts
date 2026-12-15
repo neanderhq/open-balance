@@ -1,4 +1,5 @@
 import journal from "../drizzle/meta/_journal.json";
+import { origin } from "./config";
 import { database } from "./db";
 import { ensureOutboxSchedule } from "./scheduler";
 
@@ -39,7 +40,10 @@ async function checkStartup() {
   if (await dependenciesReady()) {
     try {
       // Queued mail needs a dispatcher even on deployments with no reminder policy.
-      await ensureOutboxSchedule();
+      const managed = await ensureOutboxSchedule();
+      if (!managed && process.env.OPEN_BALANCE_ORIGIN && origin().startsWith("http://")) {
+        scheduleLocalDrain();
+      }
       startup.ready = true;
       return;
     } catch {
@@ -47,6 +51,18 @@ async function checkStartup() {
     }
   }
   setTimeout(() => void checkStartup(), 1_000).unref();
+}
+
+function scheduleLocalDrain() {
+  setTimeout(async () => {
+    try {
+      const { runScheduler } = await import("./deliveries");
+      await runScheduler({ reminders: false });
+    } catch {
+      console.error("Open Balance local outbox drain failed");
+    }
+    scheduleLocalDrain();
+  }, 5_000).unref();
 }
 
 export function startupReady() {

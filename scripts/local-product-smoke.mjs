@@ -17,18 +17,20 @@ async function stop() {
     await new Promise(resolve=>{child.once("exit",resolve);child.kill("SIGTERM");});
   }
 }
-async function start() {
+async function start(desktopPreview = false) {
   await stop();
   child=spawn(process.execPath,[".next/standalone/server.js"],{
     stdio:"inherit",
     env:{...process.env,...fixture.environment,PORT:String(port),HOSTNAME:"127.0.0.1",
+      ...(desktopPreview ? {OPEN_BALANCE_LOCAL_AUTH_URL:""} : {}),
       OPEN_BALANCE_ORIGIN:origin,OPEN_BALANCE_RUNTIME_SECRET:secret,NODE_ENV:"production"},
   });
   await waitReady(origin);
 }
 try {
   await start();
-  await fixture.verify({origin,restart:async () => {
+  await fixture.verify({origin,restart:async ({desktopPreview = false} = {}) => {
+    if (desktopPreview) return start(true);
     const postgres = process.env.OPEN_BALANCE_TEST_POSTGRES_CONTAINER;
     await stop();
     if (postgres) {

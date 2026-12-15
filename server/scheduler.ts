@@ -12,7 +12,9 @@ function canScheduleOrigin() {
 }
 
 export async function ensureOutboxSchedule() {
-  if (process.env.OPEN_BALANCE_TICK_ARN && canScheduleOrigin()) await ensureSchedule();
+  if (!process.env.OPEN_BALANCE_TICK_ARN || !canScheduleOrigin()) return false;
+  await ensureSchedule();
+  return true;
 }
 
 export async function ensureSchedule() {

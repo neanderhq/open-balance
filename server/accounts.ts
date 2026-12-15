@@ -72,7 +72,8 @@ export async function inviteFinance(actor: Actor, workspaceId: string, value: un
   requireRecipient(data.email);
   const id = await transaction(async client => {
     const workspace = await access(client, actor, workspaceId, true, true);
-    await client.query("select id from workspaces where id=$1 for update", [workspaceId]);
+    // Serialize invitations without blocking foreign-key checks in other mail transactions.
+    await client.query("select id from workspaces where id=$1 for no key update", [workspaceId]);
     if (await one(client, "select uid from members where workspace_id=$1 and email=$2 and active", [workspaceId, data.email])) {
       throw new HttpError(409, "This person already belongs to the workspace.");
     }

@@ -207,7 +207,7 @@ async function queueReminders() {
   }
 }
 
-export async function runScheduler() {
+export async function runScheduler({ reminders = true } = {}) {
   const db = database();
   // Processing only reads or prepares data. Submitting may have reached SES.
   await db.query("update outbox set state=case when attempts>=4 then 'rejected' else 'queued' end, available_at=now() " +
@@ -216,7 +216,7 @@ export async function runScheduler() {
   await db.query("update outbox set state='cancelled' where state in ('queued','processing') and expires_at<=now()");
   // A reminder-enqueue failure must leave the ordinary outbox drain runnable.
   try {
-    await queueReminders();
+    if (reminders) await queueReminders();
   } finally {
     await Promise.all(Array.from({ length: 4 }, () => dispatch()));
   }

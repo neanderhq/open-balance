@@ -12,7 +12,7 @@ The Compose recipe opts in to the optional server-only `NEANDER_AUTH_ACCOUNT_LIN
 
 The application owns reminder policy and pending deliveries in PostgreSQL. On managed HTTPS deployments, the startup probe at `/ready` waits for the database migration and registration of the outbox schedule. The schedule drains deferred deliveries even with overdue reminders disabled. EventBridge Scheduler invokes the provisioned function, which submits an authenticated POST to the application’s `/api/jobs/tick` endpoint. The function accepts a callback token in the schedule’s target input. The callback token and encryption key derive independently from the generated runtime secret. Keep that secret stable for a deployment with existing queued messages.
 
-Validate unattended execution after a normal Publish at the bound HTTPS origin. Desktop previews bind to localhost. Cloud preview URLs require a separate viewer grant. Use controlled recipients in both environments and record preview checks separately from scheduled execution after Publish.
+Validate unattended execution after a normal Publish at the bound HTTPS origin. Desktop previews bind to localhost and drain pending mail in the app process while the preview runs. Cloud preview URLs require a separate viewer grant. Use controlled recipients in both environments and record preview checks separately from scheduled execution after Publish.
 
 ## Template verification
 
