@@ -89,7 +89,7 @@ export async function enqueue(client: PoolClient, data: {
     "values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict (delivery_key) do nothing returning id",
     [data.key, data.kind, encrypt(data.mail), data.workspaceId ?? null, data.invoiceId ?? null, data.offset ?? null,
       data.inviteId ?? null, data.expires ?? null, data.initiatorUid ?? null]);
-  if (row && data.kind !== "verify" && data.kind !== "reset" &&
+  if (row && (data.kind === "invite" || data.kind === "invoice" || data.kind === "reminder") &&
       !(await reserveMailAdmission(client, data.workspaceId, data.initiatorUid))) {
     if (data.kind !== "reminder") throw mailLimitReached();
     await client.query("delete from outbox where id=$1", [row.id]);
