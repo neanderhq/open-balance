@@ -3,6 +3,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import { requireRecipient, secret } from "./config";
 import { one } from "./db";
+import { requireMailAdmission, reserveMailAdmission, type WorkspaceMailScope } from "./mail-quota";
 
 export type Mail = { recipient: string; replyTo?: string; subject: string; text: string; html: string };
 export type MailKind = "verify" | "reset" | "invite" | "invoice" | "reminder";
@@ -10,6 +11,7 @@ export type Outbound = {
   id: string; workspace_id: string | null; invoice_id: string | null; invite_id: string | null;
   offset_days: number | null; kind: MailKind; payload: string; state: string; attempts: number;
   expires_at: Date | null;
+  initiating_uid: string | null;
 };
 
 const escape = (value: string) => value.replace(/[&<>"']/g, char => (
@@ -69,14 +71,27 @@ export function readPayload(encoded: string): Mail {
 }
 
 export async function enqueue(client: PoolClient, data: {
-  key: string; kind: MailKind; mail: Mail; workspaceId?: string; invoiceId?: string; inviteId?: string;
+  key: string; mail: Mail; invoiceId?: string; inviteId?: string;
   offset?: number; expires?: Date;
-}) {
+} & ({ kind: "verify" | "reset"; workspaceId?: never; initiatingUid?: never } |
+  ({ kind: "invite" | "invoice" | "reminder" } & WorkspaceMailScope))) {
   requireRecipient(data.mail.recipient);
-  return (await one<{ id: string }>(client, "insert into outbox(delivery_key,kind,payload,workspace_id,invoice_id,offset_days,invite_id,expires_at) " +
-    "values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (delivery_key) do nothing returning id",
+  if (data.kind === "reminder") {
+    if (await reserveMailAdmission(client, data)) return;
+  } else if (data.kind === "invite" || data.kind === "invoice") {
+    await requireMailAdmission(client, data);
+  }
+  return (await one<{ id: string }>(client, "insert into outbox(delivery_key,kind,payload,workspace_id,invoice_id,offset_days,invite_id,expires_at,initiating_uid) " +
+    "values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict (delivery_key) do nothing returning id",
     [data.key, data.kind, encrypt(data.mail), data.workspaceId ?? null, data.invoiceId ?? null, data.offset ?? null,
-      data.inviteId ?? null, data.expires ?? null]))?.id;
+      data.inviteId ?? null, data.expires ?? null, data.initiatingUid ?? null]))?.id;
+}
+
+export async function retryWorkspaceMail(client: PoolClient, id: string, scope: WorkspaceMailScope) {
+  const row = await one(client, "update outbox set state='queued',available_at=now(),attempts=0,initiating_uid=$3 " +
+    "where id=$1 and workspace_id=$2 and state='rejected' returning id", [id, scope.workspaceId, scope.initiatingUid]);
+  if (row) await requireMailAdmission(client, scope);
+  return Boolean(row);
 }
 
 let ses: SESv2Client | undefined;

@@ -7,7 +7,7 @@ import { allowRecipient, origin, requireRecipient, secret } from "./config";
 import { database, logActivity, one, transaction } from "./db";
 import { dispatch } from "./deliveries";
 import { HttpError } from "./http";
-import { composeMail, enqueue } from "./mail";
+import { composeMail, enqueue, retryWorkspaceMail } from "./mail";
 import { email, workspaceInput } from "./validation";
 
 export async function listWorkspaces(actor: Actor) {
@@ -81,7 +81,7 @@ export async function inviteFinance(actor: Actor, workspaceId: string, value: un
       [workspaceId, data.email]);
     if (pending) {
       if (pending.state === "rejected") {
-        await client.query("update outbox set state='queued',available_at=now(),attempts=0 where id=$1 and state='rejected'", [pending.delivery_id]);
+        await retryWorkspaceMail(client, pending.delivery_id, { workspaceId, initiatingUid: actor.uid });
       }
       return pending.delivery_id;
     }
@@ -92,7 +92,7 @@ export async function inviteFinance(actor: Actor, workspaceId: string, value: un
       [workspaceId, data.email, createHash("sha256").update(token).digest(), expiry]);
     const url = origin() + "/#invite=" + token;
     await logActivity(client, workspaceId, null, "finance-invited", actor.email, data.email);
-    return await enqueue(client, { key: "invite:" + created.id, kind: "invite", workspaceId, inviteId: created.id, expires: expiry,
+    return await enqueue(client, { key: "invite:" + created.id, kind: "invite", workspaceId, initiatingUid: actor.uid, inviteId: created.id, expires: expiry,
       mail: composeMail({
         recipient: data.email,
         subject: "Join " + workspace.name + " in Open Balance",

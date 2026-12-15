@@ -3,7 +3,7 @@ import { database } from "./db";
 
 const tables = [
   "workspaces", "members", "invites", "customers", "invoices",
-  "payments", "activity", "outbox", "auth_rates", "demo_catalog",
+  "payments", "activity", "outbox", "auth_rates", "demo_catalog", "mail_quotas",
 ];
 
 export async function dependenciesReady() {

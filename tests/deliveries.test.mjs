@@ -33,9 +33,57 @@ const hook = registerHooks({
   },
 });
 const { dispatch } = await import("../server/deliveries.ts");
-const { enqueue } = await import("../server/mail.ts");
+const { enqueue, retryWorkspaceMail } = await import("../server/mail.ts");
+const { reserveMailDispatch } = await import("../server/mail-quota.ts");
 const { issueInvoice, saveReminderPolicy } = await import(billingURL);
 hook.deregister();
+
+function quotaFixture() {
+  const usage = new Map();
+  let now = Date.now();
+  return {
+    advance(milliseconds) { now += milliseconds; },
+    async query(sql, args) {
+      if (sql.startsWith("select pg_advisory_xact_lock")) return { rows: [] };
+      assert.match(sql, /with current_usage/);
+      const [scopes, limits, seconds] = args;
+      assert.equal(new Set(scopes).size, scopes.length);
+      const active = scopes.map((key, index) =>
+        (usage.get(key) ?? []).filter(stamp => stamp > now - seconds[index] * 1000));
+      const retry = Math.max(0, ...active.map((stamps, index) =>
+        stamps.length < limits[index] ? 0 : stamps[stamps.length - limits[index]] + seconds[index] * 1000));
+      if (!retry) scopes.forEach((key, index) => usage.set(key, [...active[index], now]));
+      return { rows: [{ retry_at: retry ? new Date(retry) : null }] };
+    },
+  };
+}
+
+function mockSubmissionConnections(context, row, connect, quotas = quotaFixture()) {
+  return context.mock.method(pg.Pool.prototype, "connect", async () => {
+    const client = await connect();
+    let reservation = false;
+    const query = client.query;
+    client.query = async (sql, args) => {
+      if (sql.startsWith("select workspace_id,initiating_uid from outbox")) {
+        reservation = true;
+        assert.deepEqual(args, [row.id, row.attempts]);
+        return { rows: row.state === "processing" ? [{ ...row }] : [] };
+      }
+      if (reservation && sql.startsWith("update outbox set state='submitting'")) {
+        row.state = "submitting";
+        return;
+      }
+      if (reservation && sql.startsWith("update outbox set state='queued',attempts=attempts-1")) {
+        row.state = "queued";
+        row.attempts -= 1;
+        return;
+      }
+      if (reservation && sql !== "commit" && sql !== "rollback") return quotas.query(sql, args);
+      return query.call(client, sql, args);
+    };
+    return client;
+  });
+}
 
 async function mockClaimedReminder(context) {
   const recipient = "billing@example.test";
@@ -48,14 +96,17 @@ async function mockClaimedReminder(context) {
   });
   const row = {
     id: randomUUID(), workspace_id: randomUUID(), invoice_id: randomUUID(),
-    kind: "reminder", offset_days: 3, attempts: 1, state: "queued",
+    kind: "reminder", offset_days: 3, attempts: 0, state: "queued", initiating_uid: "test-user",
   };
   const snapshot = { number: 1 };
-  await enqueue({ query: async (_sql, args) => {
+  const quotas = quotaFixture();
+  await enqueue({ query: async (sql, args) => {
+    if (!sql.startsWith("insert into outbox")) return quotas.query(sql, args);
     row.payload = args[2];
     return { rows: [{ id: row.id }] };
   } }, {
-    key: row.id, kind: row.kind, workspaceId: row.workspace_id, invoiceId: row.invoice_id, offset: row.offset_days,
+    key: row.id, kind: row.kind, workspaceId: row.workspace_id, initiatingUid: row.initiating_uid,
+    invoiceId: row.invoice_id, offset: row.offset_days,
     mail: { recipient, subject: "Reminder", text: "Reminder", html: "<p>Reminder</p>" },
   });
 
@@ -63,6 +114,7 @@ async function mockClaimedReminder(context) {
     if (sql.startsWith("with candidate")) {
       if (row.state !== "queued") return { rows: [] };
       row.state = "processing";
+      row.attempts += 1;
       return { rows: [{ ...row }] };
     }
     if (sql.startsWith("select snapshot from invoices")) return { rows: [{ snapshot }] };
@@ -82,7 +134,7 @@ test("a committed reminder pause cancels a claimed delivery before SES submissio
   const pauseCommitted = Promise.withResolvers();
   const locks = [];
   let remindersEnabled = true;
-  context.mock.method(pg.Pool.prototype, "connect", async () => ({
+  mockSubmissionConnections(context, row, async () => ({
     release() {},
     async query(sql, args) {
       if (sql === "begin" || sql === "commit" || sql.startsWith("set local")) return;
@@ -125,10 +177,10 @@ test("a failed reminder workspace lock requeues the claim before SES submission"
   const { row } = await mockClaimedReminder(context);
   const send = context.mock.method(SESv2Client.prototype, "send", async () => ({ MessageId: "test" }));
   const locks = [];
-  context.mock.method(pg.Pool.prototype, "connect", async () => ({
+  mockSubmissionConnections(context, row, async () => ({
     release() {},
     async query(sql, args) {
-      if (sql === "begin" || sql === "rollback" || sql.startsWith("set local")) return;
+      if (sql === "begin" || sql === "commit" || sql === "rollback" || sql.startsWith("set local")) return;
       assert.equal(sql, "select id from workspaces where id=$1 for share");
       assert.deepEqual(args, [row.workspace_id]);
       locks.push(row.state);
@@ -147,10 +199,10 @@ test("a reminder already accepted by SES is held when its database write fails",
   const { row, snapshot } = await mockClaimedReminder(context);
   const send = context.mock.method(SESv2Client.prototype, "send", async () => ({ MessageId: "accepted-fixture" }));
   const events = [];
-  const transaction = context.mock.method(pg.Pool.prototype, "connect", async () => ({
+  const transaction = mockSubmissionConnections(context, row, async () => ({
     release() {},
     async query(sql, args) {
-      if (sql === "begin" || sql.startsWith("set local")) return;
+      if (sql === "begin" || sql === "commit" || sql.startsWith("set local")) return;
       if (sql === "rollback") {
         events.push("rolled back");
         return;
@@ -177,7 +229,7 @@ test("a reminder already accepted by SES is held when its database write fails",
 
   await dispatch(row.id);
   assert.equal(row.state, "unknown");
-  assert.equal(transaction.mock.callCount(), 1);
+  assert.equal(transaction.mock.callCount(), 2);
   assert.equal(send.mock.callCount(), 1);
 });
 
@@ -196,7 +248,7 @@ test("a reminder pause waits for the submission transaction to commit", async co
     submissionStarted.resolve();
     return await providerResponse.promise;
   });
-  context.mock.method(pg.Pool.prototype, "connect", async () => {
+  mockSubmissionConnections(context, row, async () => {
     let policyUpdated = false;
     const client = {
       release() {},
@@ -272,6 +324,102 @@ test("a reminder pause waits for the submission transaction to commit", async co
     workspaceUnlocked.resolve();
     await pause?.catch(() => {});
   }
+});
+
+test("workspace admission shares capacity across invitations, invoices, reminders and retries", async () => {
+  const quotas = quotaFixture();
+  const first = { workspaceId: randomUUID(), initiatingUid: "first-operator" };
+  const other = { workspaceId: randomUUID(), initiatingUid: first.initiatingUid };
+  const independent = { workspaceId: randomUUID(), initiatingUid: "another-operator" };
+  const client = {
+    async query(sql, args) {
+      if (sql.startsWith("insert into outbox")) return { rows: [{ id: args[0] }] };
+      if (sql.startsWith("update outbox")) return { rows: [{ id: args[0] }] };
+      return quotas.query(sql, args);
+    },
+  };
+  const queue = (scope, kind, index) => {
+    const recipient = "mail-" + index + "@example.test";
+    const key = randomUUID();
+    return enqueue(client, { ...scope, kind, key, mail: { recipient, subject: key, text: key, html: key } });
+  };
+  process.env.OPEN_BALANCE_RUNTIME_SECRET = randomUUID();
+  delete process.env.OPEN_BALANCE_TEST_RECIPIENTS;
+
+  for (let index = 0; index < 19; index++) {
+    assert.ok(await queue(first, index % 2 ? "invite" : "invoice", index));
+  }
+  assert.ok(await retryWorkspaceMail(client, randomUUID(), first));
+  assert.equal(await queue(first, "reminder", 20), undefined);
+  await assert.rejects(queue({ ...first, initiatingUid: independent.initiatingUid }, "invite", 21), { status: 429 });
+
+  for (let index = 0; index < 10; index++) {
+    assert.ok(await queue(other, "reminder", 22 + index));
+  }
+  await assert.rejects(retryWorkspaceMail(client, randomUUID(), other), { status: 429 });
+  assert.ok(await queue(independent, "invoice", 33));
+  quotas.advance(86_400_000);
+  assert.ok(await queue(first, "reminder", 34));
+});
+
+test("workspace dispatch exhaustion defers a reminder without spending an attempt or account mail capacity", async context => {
+  const { row, snapshot } = await mockClaimedReminder(context);
+  const quotas = quotaFixture();
+  const send = context.mock.method(SESv2Client.prototype, "send", async () => ({ MessageId: "fixture" }));
+  mockSubmissionConnections(context, row, async () => ({
+    release() {},
+    async query(sql, args) {
+      if (sql === "begin" || sql === "commit" || sql === "rollback" || sql.startsWith("set local")) return;
+      if (sql.startsWith("select id from workspaces") || sql.startsWith("select sent_at from invoices")) {
+        return { rows: [{ sent_at: new Date() }] };
+      }
+      if (sql.startsWith("select i.snapshot")) {
+        return { rows: [{ snapshot, sent_at: new Date(), paid: false, reminders_enabled: true, reminder_days: [3] }] };
+      }
+      if (sql.startsWith("select state,attempts")) return { rows: [{ ...row, valid: true }] };
+      if (sql.startsWith("insert into activity") || sql.startsWith("update invoices set sent_at=")) return;
+      assert.match(sql, /^update outbox set state=\$2,provider_id/);
+      row.state = args[1];
+    },
+  }), quotas);
+
+  for (let index = 0; index < 20; index++) {
+    row.state = "queued";
+    row.kind = index < 19 ? "invoice" : "reminder";
+    await dispatch(row.id);
+    assert.equal(row.state, "accepted");
+    quotas.advance(1001);
+  }
+  row.state = "queued";
+  row.attempts = 3;
+  await dispatch(row.id);
+  assert.equal(row.state, "queued");
+  assert.equal(row.attempts, 3);
+  assert.equal(send.mock.callCount(), 20);
+
+  row.workspace_id = randomUUID();
+  row.initiating_uid = "another-operator";
+  await dispatch(row.id);
+  assert.equal(row.state, "accepted");
+
+  // Fill the aggregate workspace budget using different workspaces and operators.
+  for (let index = 0; index < 79; index++) {
+    quotas.advance(1001);
+    assert.equal(await reserveMailDispatch(quotas, { workspaceId: randomUUID(), initiatingUid: "operator-" + index }), null);
+  }
+  quotas.advance(1001);
+  row.state = "queued";
+  await dispatch(row.id);
+  assert.equal(row.state, "queued");
+
+  row.workspace_id = row.invoice_id = row.initiating_uid = null;
+  for (const kind of ["verify", "reset"]) {
+    row.kind = kind;
+    row.state = "queued";
+    await dispatch(row.id);
+    assert.equal(row.state, "accepted");
+  }
+  assert.equal(send.mock.callCount(), 23);
 });
 
 test("issueInvoice locks the workspace counter before the draft invoice", async context => {
