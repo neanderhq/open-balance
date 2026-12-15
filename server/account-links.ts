@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { Compute, ExternalAccountClient, IdTokenClient, Impersonated } from "google-auth-library";
 import { z } from "zod";
 
@@ -78,6 +79,16 @@ async function createTransport() {
 
 export async function managedAccountCode(purpose: "verify" | "reset", email: string) {
   try {
+    const previewHelper = process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
+    if (previewHelper) {
+      const { requestPreviewAccountLink } = createRequire(previewHelper)(previewHelper) as {
+        requestPreviewAccountLink(purpose: "verify" | "reset", email: string): Promise<string | null>;
+      };
+      const code = await requestPreviewAccountLink(purpose, email);
+      if (code === null) return null;
+      const outcome = result.parse({ status: "issued", code });
+      return outcome.status === "issued" ? outcome.code : null;
+    }
     transport ??= createTransport().catch(error => {
       transport = undefined;
       throw error;
