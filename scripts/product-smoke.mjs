@@ -19,6 +19,7 @@ const billingEmail = "billing@example.test";
 const outsiderEmail = "outsider@example.test";
 const quotaRecipients = [
   "quota-first", "quota-second", "quota-invite", "quota-account", "quota-retry", "quota-dispatch", "quota-invite-retry",
+  "quota-account-deferred", "quota-workspace-recovered",
 ].map(name => name + "@example.test");
 const workspaceName = "Cobalt Stair Studio";
 const customerName = "Écoute — 東京 — <Harbor & Finch> Analytics";
@@ -356,7 +357,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
 
   async function verifyMailBudgets(workspaceId, owner, finance, otherOwner) {
     const [firstRecipient, secondRecipient, inviteRecipient, accountRecipient, retryRecipient,
-      dispatchRecipient, inviteRetryRecipient] = quotaRecipients;
+      dispatchRecipient, inviteRetryRecipient, deferredAccountRecipient, recoveredWorkspaceRecipient] = quotaRecipients;
     const workspace = "/workspaces/" + workspaceId;
     const {workspaces:[otherWorkspace]} = await call("/workspaces",otherOwner).then(res=>res.json());
     const other = "/workspaces/" + otherWorkspace.id;
@@ -390,6 +391,11 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       async function setUsage(scope, count) {
         await db.query("insert into mail_budgets (scope,used_at) values ($1,array_fill(now(),array[$2::int])) "+
           "on conflict(scope) do update set used_at=excluded.used_at",[scope,count]);
+      }
+      async function ageUsage(scope, age = "25 hours") {
+        const result = await db.query("update mail_budgets set used_at=array(" +
+          "select debit-$2::interval from unnest(used_at) as debits(debit)) where scope=$1",[scope,age]);
+        assert.equal(result.rowCount,1);
       }
       async function outbox(path, kind = "invoice") {
         return (await db.query("select id,state,attempts from outbox where invoice_id=$1 and kind=$2",[path.split("/").at(-1),kind])).rows[0];
@@ -431,19 +437,19 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       findMail(protocol.messages,"Reset",accountRecipient);
       assert.equal(delivered(accountRecipient),2);
       assert.equal(delivered(dispatchRecipient),0);
-      await setUsage("dispatch:workspace-mail",0);
+      await ageUsage("dispatch:workspace-mail","2 minutes");
       await makeReady(deferredInvite.id);
       await tick();
       assert.deepEqual(await invitationOutbox(otherWorkspace.id,dispatchRecipient),{...deferredInvite,state:"accepted",attempts:1});
       assert.equal(delivered(dispatchRecipient),1);
 
-      await setUsage(actorBudget("admission"),0);
+      await ageUsage(actorBudget("admission"));
       assert.equal((await issue(second,secondRecipient)).status,200);
       const {id} = await outbox(second);
       assert.deepEqual(await outbox(second),{id,state:"queued",attempts:0});
       assert.equal(delivered(secondRecipient),0);
 
-      await setUsage(actorBudget("dispatch"),0);
+      await ageUsage(actorBudget("dispatch"));
       await makeReady(id);
       protocol.fail("temporary");
       await tick();
@@ -454,7 +460,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       await tick();
       assert.deepEqual(await outbox(second),{id,state:"queued",attempts:1});
       assert.equal(delivered(secondRecipient),1);
-      await setUsage(actorBudget("dispatch"),0);
+      await ageUsage(actorBudget("dispatch"));
       await makeReady(id);
       await tick();
       assert.deepEqual(await outbox(second),{id,state:"accepted",attempts:2});
@@ -474,28 +480,28 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       assert.equal(delivered(secondRecipient),3);
 
       // The workspace and its owner have room. The issuer's admission limit still applies.
-      await setUsage(workspaceBudget("admission"),0);
+      await ageUsage(workspaceBudget("admission"));
       await setUsage(actorBudget("admission"),30);
       await allowReminderRetry();
       await tick();
       assert.equal(await outbox(first,"reminder"),undefined,"The issuer's full admission budget must defer the reminder");
       assert.equal(delivered(firstRecipient),1);
 
-      await setUsage(actorBudget("admission"),0);
+      await ageUsage(actorBudget("admission"));
       await allowReminderRetry();
       await tick();
       const reminder = await outbox(first,"reminder");
       assert.deepEqual(reminder,{id:reminder.id,state:"queued",attempts:0});
       assert.equal(delivered(firstRecipient),1);
 
-      await setUsage(workspaceBudget("dispatch"),0);
+      await ageUsage(workspaceBudget("dispatch"));
       await setUsage(actorBudget("dispatch"),30);
       await makeReady(reminder.id);
       await tick();
       assert.deepEqual(await outbox(first,"reminder"),reminder,"The issuer's full dispatch budget must keep the reminder queued");
       assert.equal(delivered(firstRecipient),1);
 
-      await setUsage(actorBudget("dispatch"),0);
+      await ageUsage(actorBudget("dispatch"));
       await makeReady(reminder.id);
       await tick();
       assert.deepEqual(await outbox(first,"reminder"),{id:reminder.id,state:"accepted",attempts:1});
@@ -510,7 +516,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       assert.equal((await call(retry+"/retry",finance,"POST")).status,429);
       assert.deepEqual(await outbox(retry),failed);
       assert.equal(delivered(retryRecipient),1);
-      await setUsage(actorBudget("admission"),0);
+      await ageUsage(actorBudget("admission"));
       assert.equal((await call(retry+"/retry",finance,"POST")).status,200);
       assert.deepEqual(await outbox(retry),{id:failed.id,state:"accepted",attempts:1});
       assert.equal(delivered(retryRecipient),2);
@@ -527,7 +533,36 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       assert.deepEqual(await invitationOutbox(workspaceId,inviteRetryRecipient),rejectedInvite);
       assert.equal(delivered(inviteRetryRecipient),1);
 
-      await setUsage(workspaceBudget("admission"),0);
+      const recoveredInvoice = await draft(workspace,recoveredWorkspaceRecipient);
+      assert.equal((await issue(recoveredInvoice,recoveredWorkspaceRecipient)).status,429);
+      assert.equal(await outbox(recoveredInvoice),undefined);
+      assert.equal(delivered(recoveredWorkspaceRecipient),0);
+
+      await ageUsage(workspaceBudget("admission"));
+      await ageUsage("dispatch:workspace-mail","2 minutes");
+      const deferredAccount = await native.signUp(deferredAccountRecipient);
+      await setUsage("dispatch:account-mail",30);
+      const beforeVerify = protocol.submissions.length;
+      assert.equal((await call("/verify",deferredAccount,"POST",{})).status,200);
+      const {rows:queuedVerifications} = await db.query("select id,attempts from outbox where kind='verify' and state='queued'");
+      assert.equal(queuedVerifications.length,1,"A full account dispatch budget must defer verification mail");
+      const [verification] = queuedVerifications;
+      assert.equal(verification.attempts,0);
+      assert.equal(protocol.submissions.length,beforeVerify);
+
+      assert.equal((await issue(recoveredInvoice,recoveredWorkspaceRecipient)).status,200);
+      assert.equal((await outbox(recoveredInvoice)).state,"accepted");
+      assert.equal(delivered(recoveredWorkspaceRecipient),1);
+      assert.equal(delivered(deferredAccountRecipient),0);
+
+      await ageUsage("dispatch:account-mail","2 minutes");
+      await makeReady(verification.id);
+      await tick();
+      const {rows:[sentVerification]} = await db.query("select state,attempts from outbox where id=$1",[verification.id]);
+      assert.deepEqual(sentVerification,{state:"accepted",attempts:1});
+      findMail(protocol.messages,"Verify",deferredAccountRecipient);
+      assert.equal(delivered(deferredAccountRecipient),1);
+
       assert.equal((await sendInvitation()).status,200);
       assert.deepEqual(await invitationOutbox(workspaceId,inviteRetryRecipient),{...rejectedInvite,state:"accepted",attempts:1});
       assert.equal(delivered(inviteRetryRecipient),2);
