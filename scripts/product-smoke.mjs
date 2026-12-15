@@ -17,6 +17,7 @@ const ownerEmail = "owner@example.test";
 const financeEmail = "finance@example.test";
 const billingEmail = "billing@example.test";
 const outsiderEmail = "outsider@example.test";
+const quotaRecipients = ["quota-first", "quota-second", "quota-invite", "quota-account", "quota-retry"].map(name => name + "@example.test");
 const workspaceName = "Cobalt Stair Studio";
 const customerName = "Écoute — 東京 — <Harbor & Finch> Analytics";
 const longCustomer = "Málaga <Finance & Operations> — " + "SociétéInternationale".repeat(4);
@@ -42,8 +43,9 @@ async function readRequest(request) {
 }
 
 async function protocolServer(native) {
-  const recipients = new Set([ownerEmail,financeEmail,billingEmail,outsiderEmail]);
+  const recipients = new Set([ownerEmail,financeEmail,billingEmail,outsiderEmail,...quotaRecipients]);
   const messages = [];
+  const submissions = [];
   const objects = new Map();
   const accountRequests = [];
   let loseAccountResponse = false;
@@ -91,6 +93,8 @@ async function protocolServer(native) {
         assert.equal(data.FromEmailAddress,"sender@example.test");
         const state = outcome;
         outcome = "accepted";
+        submissions.push(data.Destination.ToAddresses[0]);
+        if (state === "temporary") return sendJson(response,429,{message:"Controlled SES throttling"},{ "x-amzn-errortype":"TooManyRequestsException" });
         if (state === "rejected") return sendJson(response,400,{message:"Controlled SES rejection"},{"x-amzn-errortype":"MessageRejected"});
         messages.push(data);
         if (state === "unknown") {
@@ -137,7 +141,7 @@ async function protocolServer(native) {
   await new Promise((resolve,reject) => server.listen(0,"127.0.0.1",resolve).once("error",reject));
   return {
     url:"http://127.0.0.1:" + server.address().port,
-    messages, objects, accountRequests, get schedule() { return schedule; },
+    messages, submissions, objects, accountRequests, get schedule() { return schedule; },
     fail: state => { outcome = state; },
     failAccountResponse: () => { loseAccountResponse = true; },
     close: () => new Promise(resolve => server.close(resolve)),
@@ -183,8 +187,8 @@ async function firebaseFixture() {
       }
     }
     if (!tenant) throw new Error("Identity Platform emulator did not initialize.");
-    const tokenFor = async (email, value=password) => {
-      const res = await fetch(url+"/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=open-balance-fixture",{
+    const authToken = async (operation, email, value=password) => {
+      const res = await fetch(url+"/identitytoolkit.googleapis.com/v1/accounts:"+operation+"?key=open-balance-fixture",{
         method:"POST",headers:{"content-type":"application/json"},
         body:JSON.stringify({email,password:value,tenantId:tenant,returnSecureToken:true}),
       });
@@ -204,7 +208,8 @@ async function firebaseFixture() {
       assert.ok(code);
       return code;
     };
-    return {url,project,tenant,tokenFor,accountCode,close};
+    return {url,project,tenant,tokenFor:(email,value)=>authToken("signInWithPassword",email,value),
+      signUp:email=>authToken("signUp",email),accountCode,close};
   } catch (error) {
     await close();
     throw error;
@@ -334,7 +339,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
     OPEN_BALANCE_TICK_ARN:"arn:aws:lambda:ap-south-1:000000000000:function:fixture",
     GOOGLE_CLOUD_PROJECT:"open-balance-fixture",NEANDER_STORAGE_BUCKET:"open-balance-fixture",
     STORAGE_EMULATOR_HOST:new URL("/storage/v1",containerUrl(protocol.url)).href,
-    OPEN_BALANCE_TEST_RECIPIENTS:[ownerEmail,financeEmail,billingEmail,outsiderEmail].join(","),OPEN_BALANCE_DEMO:"1",
+    OPEN_BALANCE_TEST_RECIPIENTS:[ownerEmail,financeEmail,billingEmail,outsiderEmail,...quotaRecipients].join(","),OPEN_BALANCE_DEMO:"1",
   };
   const call = async (uri, token, method="GET", body) => await fetch(origin+"/api/app"+uri,{
     method,headers:{ ...(token?{authorization:"Bearer "+token}:{}), ...(body!==undefined?{"content-type":"application/json"}:{}) },
@@ -346,6 +351,135 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
     const res = await fetch(origin+"/api/jobs/tick",{method:"POST",headers:{authorization:"Bearer "+token}});
     assert.equal(res.status,200);
   };
+
+  async function verifyMailBudgets(workspaceId, owner, finance, otherOwner) {
+    const [firstRecipient, secondRecipient, inviteRecipient, accountRecipient, retryRecipient] = quotaRecipients;
+    const workspace = "/workspaces/" + workspaceId;
+    const {workspaces:[otherWorkspace]} = await call("/workspaces",otherOwner).then(res=>res.json());
+    const other = "/workspaces/" + otherWorkspace.id;
+    const policy = (path, token, enabled) => call(path+"/policy",token,"PATCH",{days:[1],enabled});
+    assert.equal((await policy(workspace,owner,false)).status,200);
+    assert.equal((await call(other+"/team",otherOwner,"POST",{email:financeEmail})).status,200);
+    const inviteUrl = new URL(actionUrl(findMail(protocol.messages,"Join ",financeEmail),origin));
+    const invite = new URLSearchParams(inviteUrl.hash.slice(1)).get("invite");
+    assert.equal((await call("/accept-invite",finance,"POST",{token:invite})).status,200);
+
+    async function draft(path, recipient) {
+      const customer = await call(path+"/customers",finance,"POST",{name:"Quota fixture",billingEmail:recipient,billingAddress:""});
+      assert.equal(customer.status,200);
+      const invoice = await call(path+"/invoices",finance,"POST",{
+        key:randomUUID(),customerId:(await customer.json()).id,issueDate:dates(-5),dueDate:dates(-3),currency:"USD",notes:"",
+        lines:[{description:"Fictional service",unitPrice:"10.00",quantity:"1"}],
+      });
+      assert.equal(invoice.status,200);
+      return path+"/invoices/"+(await invoice.json()).id;
+    }
+    const first = await draft(workspace,firstRecipient);
+    const second = await draft(other,secondRecipient);
+    const issue = (path, recipient) => call(path+"/issue",finance,"POST",{version:1,recipient});
+    const delivered = recipient => protocol.submissions.filter(value=>value===recipient).length;
+    const db = new pg.Client({connectionString:databaseUrl});
+    await db.connect();
+    try {
+      const {rows:[member]} = await db.query("select uid from members where workspace_id=$1 and email=$2",[workspaceId,financeEmail]);
+      const actorBudget = phase => phase+":actor:"+member.uid;
+      const workspaceBudget = phase => phase+":workspace:"+workspaceId;
+      async function setUsage(scope, count) {
+        await db.query("insert into mail_budgets (scope,used_at) values ($1,array_fill(now(),array[$2::int])) "+
+          "on conflict(scope) do update set used_at=excluded.used_at",[scope,count]);
+      }
+      async function outbox(path, kind = "invoice") {
+        return (await db.query("select id,state,attempts from outbox where invoice_id=$1 and kind=$2",[path.split("/").at(-1),kind])).rows[0];
+      }
+      const makeReady = id => db.query("update outbox set available_at=now() where id=$1",[id]);
+
+      await setUsage(actorBudget("admission"),29);
+      await setUsage(workspaceBudget("admission"),19);
+      await setUsage(actorBudget("dispatch"),29);
+      await setUsage(workspaceBudget("dispatch"),19);
+      assert.equal((await issue(first,firstRecipient)).status,200);
+      assert.equal((await outbox(first)).state,"accepted");
+      assert.equal(delivered(firstRecipient),1);
+
+      // Real issuance spent the final actor slot and the final workspace slot.
+      assert.equal((await issue(second,secondRecipient)).status,429);
+      assert.equal((await call(second,finance).then(res=>res.json())).invoice.number,null);
+      assert.equal((await call(workspace+"/team",owner,"POST",{email:inviteRecipient})).status,429);
+      assert.equal(delivered(inviteRecipient),0);
+      assert.equal((await call(other+"/team",otherOwner,"POST",{email:inviteRecipient})).status,200);
+      assert.equal(delivered(inviteRecipient),1);
+
+      await setUsage("dispatch:workspace-mail",60);
+      const unverified = await native.signUp(accountRecipient);
+      assert.equal((await call("/verify",unverified,"POST",{})).status,200);
+      assert.equal((await call("/reset",undefined,"POST",{email:accountRecipient})).status,200);
+      findMail(protocol.messages,"Verify",accountRecipient);
+      findMail(protocol.messages,"Reset",accountRecipient);
+      await setUsage("dispatch:workspace-mail",0);
+
+      await setUsage(actorBudget("admission"),0);
+      assert.equal((await issue(second,secondRecipient)).status,200);
+      const {id} = await outbox(second);
+      assert.deepEqual(await outbox(second),{id,state:"queued",attempts:0});
+      assert.equal(delivered(secondRecipient),0);
+
+      await setUsage(actorBudget("dispatch"),0);
+      await makeReady(id);
+      protocol.fail("temporary");
+      await tick();
+      assert.deepEqual(await outbox(second),{id,state:"queued",attempts:1});
+      assert.equal(delivered(secondRecipient),1);
+      await setUsage(actorBudget("dispatch"),30);
+      await makeReady(id);
+      await tick();
+      assert.deepEqual(await outbox(second),{id,state:"queued",attempts:1});
+      assert.equal(delivered(secondRecipient),1);
+      await setUsage(actorBudget("dispatch"),0);
+      await makeReady(id);
+      await tick();
+      assert.deepEqual(await outbox(second),{id,state:"accepted",attempts:2});
+      assert.equal(delivered(secondRecipient),2);
+
+      // Exercise reminder admission and dispatch independently through the scheduler.
+      await db.query("update invoices set sent_at=now()-interval '1 minute' where id=any($1::uuid[])",
+        [[first.split("/").at(-1),second.split("/").at(-1)]]);
+      assert.equal((await policy(workspace,owner,true)).status,200);
+      assert.equal((await policy(other,otherOwner,true)).status,200);
+      await tick();
+      assert.equal(await outbox(first,"reminder"),undefined);
+      assert.equal((await outbox(second,"reminder")).state,"accepted");
+      assert.equal(delivered(firstRecipient),1);
+      assert.equal(delivered(secondRecipient),3);
+      await setUsage(workspaceBudget("admission"),0);
+      await db.query("update invoices set reminder_retry_at=null where id=$1",[first.split("/").at(-1)]);
+      await tick();
+      const reminder = await outbox(first,"reminder");
+      assert.deepEqual(reminder,{id:reminder.id,state:"queued",attempts:0});
+      assert.equal(delivered(firstRecipient),1);
+      await setUsage(workspaceBudget("dispatch"),0);
+      await makeReady(reminder.id);
+      await tick();
+      assert.deepEqual(await outbox(first,"reminder"),{id:reminder.id,state:"accepted",attempts:1});
+      assert.equal(delivered(firstRecipient),2);
+
+      const retry = await draft(other,retryRecipient);
+      protocol.fail("rejected");
+      assert.equal((await issue(retry,retryRecipient)).status,200);
+      const failed = await outbox(retry);
+      assert.equal(failed.state,"rejected");
+      await setUsage(actorBudget("admission"),30);
+      assert.equal((await call(retry+"/retry",finance,"POST")).status,429);
+      assert.deepEqual(await outbox(retry),failed);
+      assert.equal(delivered(retryRecipient),1);
+      await setUsage(actorBudget("admission"),0);
+      assert.equal((await call(retry+"/retry",finance,"POST")).status,200);
+      assert.deepEqual(await outbox(retry),{id:failed.id,state:"accepted",attempts:1});
+      assert.equal(delivered(retryRecipient),2);
+    } finally {
+      await db.end();
+    }
+  }
+
   async function navigate(page, name) {
     const navigation = page.getByRole("button",{name:"Open navigation",exact:true});
     if (await navigation.isVisible()) {
@@ -671,6 +805,8 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       const blockedDraft=(await call(workspace+"/invoices",refreshedOwner,"POST",{...newDraft,customerId:blocked,key:randomUUID()}).then(res=>res.json())).id;
       assert.equal((await call(workspace+"/invoices/"+blockedDraft+"/issue",refreshedOwner,"POST",{version:1,recipient:"unapproved@example.test"})).status,422);
       assert.equal((await call(workspace+"/invoices/"+blockedDraft,refreshedOwner).then(res=>res.json())).invoice.number,null);
+      assert.ok(databaseUrl,"A disposable PostgreSQL database is required for mail-budget verification.");
+      await verifyMailBudgets(membership.workspaces[0].id,refreshedOwner,financeToken,outsider);
       const team=await call(workspace+"/team",refreshedOwner).then(res=>res.json());
       const member=team.members.find(row=>row.email===financeEmail);
       assert.equal((await call(workspace+"/team/"+member.uid,refreshedOwner,"DELETE")).status,200);
