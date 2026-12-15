@@ -1,0 +1,111 @@
+[data-ui="brand-mark"] {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #d1fae5;
+  color: #065f46;
+}
+[data-ui="brand-mark"] svg { width: 16px; height: 16px; }
+[data-ui="brand-name"] { font-size: 14px; font-weight: 600; line-height: 20px; white-space: nowrap; }
+[data-ui="brand-mark"][data-auth] { width: 44px; height: 44px; }
+[data-ui="brand-mark"][data-auth] svg { width: 24px; height: 24px; }
+[data-auth] + [data-ui="brand-name"] { font-size: 28px; line-height: 1.2; }
+
+/* Import once after the app theme. Keep focus, disabled and sizing behavior
+   on the underlying Button. Apply data-progress-fill to the indicator only. */
+/* Use the same paint without giving selection controls the action role. */
+body :is(.family-primary,.entry-primary), [data-progress-fill="neutral"],
+:is([data-slot="checkbox"], [data-slot="radio-group-item"], [data-slot="switch"])[data-state="checked"],
+[data-slot="checkbox"][data-state="indeterminate"],
+[data-slot="toggle"][data-state="on"] {
+  --action-blue: linear-gradient(to bottom, #3376b7, #1769b0 55%, #2069aa);
+  background-color: #1769b0;
+  background-image: var(--action-blue);
+}
+input:is([type="checkbox"], [type="radio"]) { accent-color: #1769b0; }
+:is([data-slot="checkbox"], [data-slot="radio-group-item"], [data-slot="switch"])[data-state="checked"],
+[data-slot="checkbox"][data-state="indeterminate"],
+[data-slot="toggle"][data-state="on"] {
+  color: white;
+  border-color: #0c589c;
+  &[aria-invalid="true"] { border-color: var(--destructive, #b91c1c); }
+}
+[data-slot="radio-group-item"][data-state="checked"] [data-slot="radio-group-indicator"] svg {
+  fill: currentColor;
+}
+[data-slot="switch"][data-state="checked"] [data-slot="switch-thumb"] {
+  background-color: white;
+}
+:is(body :is(.family-primary,.entry-primary), body .family-secondary) {
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  font-weight: 500;
+  box-shadow: 0 1px 2px rgb(0 0 0 / 7%);
+}
+body :is(.family-primary,.entry-primary) {
+  border-color: #0c589c;
+  color: white;
+  box-shadow: inset 0 1px 0 rgb(255 255 255 / 32%), 0 1px 2px rgb(0 0 0 / 10%);
+}
+body .family-secondary {
+  background: var(--background);
+  color: var(--foreground);
+}
+@media (hover: hover) {
+  body :is(.family-primary,.entry-primary):hover:where(:not(:disabled, [aria-disabled="true"], [aria-busy="true"])) {
+    background-image: linear-gradient(#205c97, #0c4781);
+    border-color: #083d70;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 25%), 0 2px 4px rgb(12 71 129 / 22%);
+  }
+  body .family-secondary:hover:where(:not(:disabled, [aria-disabled="true"])) {
+    background: var(--muted);
+  }
+}
+body :is(.family-primary,.entry-primary):active:where(:not(:disabled, [aria-disabled="true"])) {
+  background: #10528d;
+}
+body .family-secondary:active:where(:not(:disabled, [aria-disabled="true"])) {
+  background: var(--accent);
+  box-shadow: inset 0 1px 2px rgb(0 0 0 / 10%);
+}
+
+
+body :is(input, textarea, select):not([type="checkbox"], [type="radio"]):focus {
+  border-color: #626262;
+  box-shadow: none;
+}
+
+/* Keep the pack's workspace switcher, collapse behavior and phone sheet. */
+@media (min-width: 721px) {
+  .at-pack.at-pack .at-workspace__navigation { width: 256px; flex-basis: 256px; }
+  .at-pack.at-pack .at-workspace.is-navigation-collapsed .at-workspace__navigation { min-width: 0; width: 48px; flex-basis: 48px; }
+  .at-pack.at-pack .at-workspace-rail__workspace-trigger--collapsed { width: 100%; min-width: 0; height: 56px; }
+}
+.at-pack.at-pack .at-workspace-rail__workspace-trigger .at-workspace-rail__mark {
+  background: #d1fae5 url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23065f46' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'>%3Cpath d='M5 3l2 1 3-1 2 1 2-1 3 1 2-1v18l-2-1-3 1-2-1-2 1-3-1-2 1zM9 8h6M9 12h6M9 16h4'/%3E</svg>") center / 16px 16px no-repeat;
+  font-size: 0;
+  border-radius: 50%;
+}
+.at-pack.at-pack .at-workspace-rail__search-row { padding-top: 12px; }
+.at-pack.at-pack .at-workspace__header { padding-right: 76px; }
+.at-pack.at-pack .at-workspace__header > .at-main-head { min-width: 0; }
+.at-pack.at-pack .at-workspace__header:after {
+  content: "";
+  position: absolute;
+  top: 55px;
+  right: 0;
+  width: 76px;
+  border-bottom: 1px solid var(--at-border);
+}
+.workspace-account { position: absolute; right: 12px; top: 8px; z-index: 15; }
+
+[data-ui="account"] { display: inline-flex; align-items: center; gap: 6px; padding: 4px; background: transparent; border: 0; color: inherit; cursor: pointer; }
+[data-ui="avatar"] { display: grid; place-items: center; border-radius: 50%; width: 32px; height: 32px; font: 600 12px/1 system-ui; background: #ccfbf1; color: #115e59; }
+.family-menu { z-index: 100; width: min(240px, 90vw); padding: 6px; background: var(--background); color: var(--foreground); border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 6px 20px #0002; overflow-wrap: anywhere; }
+.family-menu > div, .family-menu [role="menuitem"] { padding: 8px 10px; }
+.family-menu small { display: block; color: var(--muted-foreground); }
+.family-menu [role="menuitem"] { display: block; width: 100%; text-align: left; border-radius: 6px; cursor: pointer; }
+.family-menu [data-highlighted] { background: var(--muted); outline: none; }
