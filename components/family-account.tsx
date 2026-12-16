@@ -1,12 +1,13 @@
 "use client";
 
+import { LogOut } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { ChevronDown } from "lucide-react";
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription,
   AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { useState, type ReactNode } from "react";
 
-export function Account({ name, detail, children }: { name: string; detail: string; children: ReactNode }) {
+export function Account({ name, email, detail, children }: { name: string; email: string; detail?: string[]; children: ReactNode }) {
   const initials = name.trim().split(/\s+/).slice(0, 2).map(word => word[0]).join("").toUpperCase();
   return (
     <DropdownMenu.Root>
@@ -15,8 +16,9 @@ export function Account({ name, detail, children }: { name: string; detail: stri
         <ChevronDown size={16} aria-hidden />
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className="family-menu" align="end" sideOffset={6} collisionPadding={12}>
-          <DropdownMenu.Label><strong>{name}</strong><small>{detail}</small></DropdownMenu.Label>
+        <DropdownMenu.Content className="family-menu" align="end" sideOffset={8} collisionPadding={16}>
+          <DropdownMenu.Label><strong data-account-name>{name}</strong><small data-account-email>{email}</small>{detail?.map((line, index) => <small key={index}>{line}</small>)}</DropdownMenu.Label>
+          <DropdownMenu.Separator />
           {children}
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
@@ -31,8 +33,8 @@ export function WorkspaceAccount({ name, email, signOut }: {
   const [pending, setPending] = useState(false);
   const [failed, setFailed] = useState(false);
   return <div className="workspace-account">
-    <Account name={name} detail={email}>
-      <DropdownMenu.Item onSelect={() => { setFailed(false); setConfirming(true); }}>Sign out</DropdownMenu.Item>
+    <Account name={name} email={email}>
+      <DropdownMenu.Item onSelect={() => { setFailed(false); setConfirming(true); }}><LogOut size={16} aria-hidden="true" /><span>Sign out</span></DropdownMenu.Item>
     </Account>
     <AlertDialog open={confirming} onOpenChange={setConfirming}>
       <AlertDialogContent>

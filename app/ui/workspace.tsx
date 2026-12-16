@@ -236,7 +236,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
           { key:"delivery",label:"Delivery",icon:"mail",width:185 },
         ],
         records:invoiceRecords,
-        emptyState:{ title:"No invoices to show",description:"Open New invoice to create a draft, or clear your filter." },
+        emptyState:{ createPage: invoiceRecords.length ? undefined : "create", title:invoiceRecords.length ? "No matching invoices" : "No invoices yet",description:invoiceRecords.length ? "Clear the filters to see all invoices." : "Start a draft for your first customer." },
       },
       {
         id:"customers",label:"Customers",singular:"Customer",icon:"company",color:"cyan",
@@ -251,7 +251,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
             primaryAction:{ id:"edit-customer",label:"Edit billing contact",icon:"note" },
           },
         })),
-        emptyState:{ title:"No customers to show",description:"Add a customer from the New invoice form." },
+        emptyState:{ title:data.customers.length ? "No matching customers" : "No customers yet",description:data.customers.length ? "Clear the filters to see all customers." : "Add a customer from the New invoice form." },
       },
     ],
   };
