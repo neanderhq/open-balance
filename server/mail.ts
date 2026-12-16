@@ -3,6 +3,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import type { PoolClient } from "pg";
 import { requireRecipient, secret } from "./config";
 import { one } from "./db";
+import { HttpError } from "./http";
 
 export type Mail = { recipient: string; replyTo?: string; subject: string; text: string; html: string };
 export type MailKind = "verify" | "reset" | "invite" | "invoice" | "reminder";
@@ -68,15 +69,33 @@ export function readPayload(encoded: string): Mail {
   return JSON.parse(Buffer.concat([decipher.update(bytes.subarray(12, -16)), decipher.final()]).toString("utf8")) as Mail;
 }
 
+export async function reserveMailAdmission(client: PoolClient, workspaceId: string, initiatorUid: string) {
+  const row = await one<{ allowed: boolean }>(client, "select reserve_mail_budget('admission',$1,$2) as allowed",
+    [workspaceId, initiatorUid]);
+  return row?.allowed === true;
+}
+
+export function mailLimitReached() {
+  return new HttpError(429, "The workspace or account email limit has been reached. Try again later.");
+}
+
 export async function enqueue(client: PoolClient, data: {
-  key: string; kind: MailKind; mail: Mail; workspaceId?: string; invoiceId?: string; inviteId?: string;
+  key: string; mail: Mail; invoiceId?: string; inviteId?: string;
   offset?: number; expires?: Date;
-}) {
+} & ({ kind: "verify" | "reset"; workspaceId?: never; initiatorUid?: never } |
+  { kind: "invite" | "invoice" | "reminder"; workspaceId: string; initiatorUid: string })) {
   requireRecipient(data.mail.recipient);
-  return (await one<{ id: string }>(client, "insert into outbox(delivery_key,kind,payload,workspace_id,invoice_id,offset_days,invite_id,expires_at) " +
-    "values ($1,$2,$3,$4,$5,$6,$7,$8) on conflict (delivery_key) do nothing returning id",
+  const row = await one<{ id: string }>(client, "insert into outbox(delivery_key,kind,payload,workspace_id,invoice_id,offset_days,invite_id,expires_at,initiator_uid) " +
+    "values ($1,$2,$3,$4,$5,$6,$7,$8,$9) on conflict (delivery_key) do nothing returning id",
     [data.key, data.kind, encrypt(data.mail), data.workspaceId ?? null, data.invoiceId ?? null, data.offset ?? null,
-      data.inviteId ?? null, data.expires ?? null]))?.id;
+      data.inviteId ?? null, data.expires ?? null, data.initiatorUid ?? null]);
+  if (row && (data.kind === "invite" || data.kind === "invoice" || data.kind === "reminder") &&
+      !(await reserveMailAdmission(client, data.workspaceId, data.initiatorUid))) {
+    if (data.kind !== "reminder") throw mailLimitReached();
+    await client.query("delete from outbox where id=$1", [row.id]);
+    return undefined;
+  }
+  return row?.id;
 }
 
 let ses: SESv2Client | undefined;

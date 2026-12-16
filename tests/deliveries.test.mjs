@@ -51,11 +51,12 @@ async function mockClaimedReminder(context) {
     kind: "reminder", offset_days: 3, attempts: 1, state: "queued",
   };
   const snapshot = { number: 1 };
-  await enqueue({ query: async (_sql, args) => {
+  await enqueue({ query: async (sql, args) => {
+    if (sql.startsWith("select reserve_mail_budget")) return { rows: [{ allowed: true }] };
     row.payload = args[2];
     return { rows: [{ id: row.id }] };
   } }, {
-    key: row.id, kind: row.kind, workspaceId: row.workspace_id, invoiceId: row.invoice_id, offset: row.offset_days,
+    key: row.id, kind: row.kind, workspaceId: row.workspace_id, initiatorUid: "fixture-owner", invoiceId: row.invoice_id, offset: row.offset_days,
     mail: { recipient, subject: "Reminder", text: "Reminder", html: "<p>Reminder</p>" },
   });
 
@@ -66,6 +67,12 @@ async function mockClaimedReminder(context) {
       return { rows: [{ ...row }] };
     }
     if (sql.startsWith("select snapshot from invoices")) return { rows: [{ snapshot }] };
+    if (sql.startsWith("with claim as materialized")) {
+      assert.deepEqual(args, [row.id, row.attempts]);
+      assert.equal(row.state, "processing");
+      row.state = "submitting";
+      return { rows: [{ state: row.state }] };
+    }
     assert.match(sql, /where id=\$1 and attempts=\$2 and state=\$4$/);
     if (args[0] !== row.id || args[1] !== row.attempts || args[3] !== row.state) return { rowCount: 0 };
     row.state = args[2];
@@ -340,7 +347,7 @@ test("reissuing a numbered invoice reads its existing delivery without locking t
   }));
   context.mock.method(pg.Pool.prototype, "query", async (sql, args) => {
     assert.match(sql, /^with candidate/);
-    assert.deepEqual(args, [deliveryId]);
+    assert.deepEqual(args, [deliveryId, null]);
     queries.push("delivery claim");
     // A worker already owns the delivery.
     return { rows: [] };
