@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkspaceAccount } from "@/components/family-account";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { User } from "@firebase/auth";
 import { Button } from "@/components/ui/button";
@@ -191,7 +192,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
     window.location.hash = "invoices/" + saved.id;
   };
   const collectionActions: AttioFrameworkActions = {
-    signOut: async () => { await onSignOut(); return true; },
+
     switchWorkspace: onSelect,
     recordAction: (kind, id, action) => {
       setNotice("");
@@ -235,7 +236,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
           { key:"delivery",label:"Delivery",icon:"mail",width:185 },
         ],
         records:invoiceRecords,
-        emptyState:{ title:"No invoices to show",description:"Open New invoice to create a draft, or clear your filter." },
+        emptyState:{ createPage: invoiceRecords.length ? undefined : "create", title:invoiceRecords.length ? "No matching invoices" : "No invoices yet",description:invoiceRecords.length ? "Clear the filters to see all invoices." : "Start a draft for your first customer." },
       },
       {
         id:"customers",label:"Customers",singular:"Customer",icon:"company",color:"cyan",
@@ -250,7 +251,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
             primaryAction:{ id:"edit-customer",label:"Edit billing contact",icon:"note" },
           },
         })),
-        emptyState:{ title:"No customers to show",description:"Add a customer from the New invoice form." },
+        emptyState:{ title:data.customers.length ? "No matching customers" : "No customers yet",description:data.customers.length ? "Clear the filters to see all customers." : "Add a customer from the New invoice form." },
       },
     ],
   };
@@ -258,6 +259,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
     : overlay?.type === "edit" ? "Edit invoice draft" : overlay?.type === "issue" ? "Review invoice delivery" : "Record external payment";
 
   return <>
+    <WorkspaceAccount name={user.displayName || user.email || "Account"} email={user.email || workspace.name} signOut={onSignOut} />
     <header className="sr-only"><h1>Open Balance workspace</h1></header>
     <div ref={shell} onSubmitCapture={() => setNotice("")}><AttioFramework model={model} actions={collectionActions} /></div>
     {(notice || status.error) && <div className="pointer-events-none fixed inset-x-4 bottom-4 z-40 mx-auto max-w-sm"><ErrorMessage>{status.error}</ErrorMessage><StatusMessage>{notice}</StatusMessage></div>}

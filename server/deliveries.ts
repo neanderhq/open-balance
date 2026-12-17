@@ -25,20 +25,36 @@ export function invoiceMail(snapshot: Snapshot, reminder = false) {
   });
 }
 
-async function claim(id?: string) {
+async function claim(id?: string, mailClass?: "account" | "workspace") {
   const db = database();
   return await one<Outbound>(db, "with candidate as (" +
     "select id from outbox where state='queued' and available_at<=now() and (expires_at is null or expires_at>now()) " +
-    "and ($1::uuid is null or id=$1) order by available_at,created_at,id limit 1 for update skip locked" +
-    ") update outbox o set state='processing',attempts=attempts+1,claimed_at=now() from candidate c where o.id=c.id returning o.*", [id ?? null]);
+    "and ($1::uuid is null or id=$1) and ($2::boolean is null or (workspace_id is null)=$2) " +
+    "order by (workspace_id is null) desc,available_at,created_at,id limit 1 for update skip locked" +
+    ") update outbox o set state='processing',attempts=attempts+1,claimed_at=now() from candidate c where o.id=c.id returning o.*",
+    [id ?? null, mailClass === undefined ? null : mailClass === "account"]);
 }
 
-async function transitionClaim(row: Outbound, state: "cancelled" | "rejected" | "queued" | "submitting" | "unknown",
+async function transitionClaim(row: Outbound, state: "cancelled" | "rejected" | "queued" | "unknown",
   from: "processing" | "submitting" = "processing") {
-  const result = await database().query("update outbox set state=$3,available_at=" +
+  await database().query("update outbox set state=$3,available_at=" +
     "case when $3='queued' then now()+make_interval(secs=>30*attempts) else available_at end " +
     "where id=$1 and attempts=$2 and state=$4", [row.id, row.attempts, state, from]);
-  return result.rowCount === 1;
+}
+
+async function reserveSubmission(row: Outbound) {
+  // Commit the debit before calling SES, even if recording its response later fails.
+  const current = await one<{ state: string }>(database(), `with claim as materialized (
+    select id, workspace_id, initiator_uid from outbox where id=$1 and attempts=$2 and state='processing' for update
+  ), budget as materialized (
+    select id, reserve_mail_budget('dispatch',workspace_id,initiator_uid) as allowed from claim
+  )
+  update outbox o set state=case when budget.allowed then 'submitting' else 'queued' end,
+    attempts=case when budget.allowed then o.attempts else o.attempts-1 end,
+    available_at=case when budget.allowed then o.available_at else now()+interval '1 minute' end,
+    claimed_at=case when budget.allowed then now() else null end
+  from budget where o.id=budget.id returning o.state`, [row.id, row.attempts]);
+  return current?.state === "submitting";
 }
 
 function rejectedByProvider(error: unknown) {
@@ -97,7 +113,7 @@ async function sendClaim(row: Outbound) {
     await transitionClaim(row, row.attempts < 4 ? "queued" : "rejected");
     return;
   }
-  if (!(await transitionClaim(row, "submitting"))) return;
+  if (!(await reserveSubmission(row))) return;
   let submissionStarted = false;
   try {
     await transaction(async client => {
@@ -149,26 +165,45 @@ export async function dispatch(id?: string) {
   if (row) await sendClaim(row);
 }
 
-type Eligible = { workspace_id: string; id: string; offset: number; snapshot: Snapshot };
-async function queueReminders(client: PoolClient) {
-  const { rows } = await client.query<Eligible>(
-    "select i.workspace_id,i.id,i.snapshot,o.offset from invoices i join workspaces w on w.id=i.workspace_id " +
+type ReminderCandidate = { workspace_id: string; id: string };
+type Eligible = ReminderCandidate & { offset: number; snapshot: Snapshot; initiator_uid: string };
+const eligibleReminderInvoices =
+    "from invoices i join workspaces w on w.id=i.workspace_id " +
     "cross join lateral (select max(days) as offset from unnest(w.reminder_days) as days " +
       "where i.due_date+days<=current_date) o " +
     "where i.sent_at is not null and not i.demo and w.reminders_enabled and o.offset is not null " +
     "and i.sent_at <= now()-interval '30 seconds' " +
+    "and (i.reminder_retry_at is null or i.reminder_retry_at<=now()) " +
     "and not exists(select 1 from payments p where p.workspace_id=i.workspace_id and p.invoice_id=i.id) " +
     "and not exists(select 1 from outbox x where x.workspace_id=i.workspace_id and x.invoice_id=i.id " +
-      "and x.kind='reminder' and (x.offset_days>=o.offset or x.state in ('queued','processing','submitting','unknown'))) " +
-    "order by i.due_date limit 40 for update of i skip locked");
-  for (const invoice of rows) {
-    if (!allowRecipient(invoice.snapshot.recipient)) continue;
-    // Re-read after the lock, which may have followed a committed settlement.
-    const paid = await one(client, "select 1 from payments where workspace_id=$1 and invoice_id=$2", [invoice.workspace_id, invoice.id]);
-    if (paid) continue;
-    const queued = await enqueue(client, { key: "reminder:" + invoice.workspace_id + ":" + invoice.id + ":" + invoice.offset,
-      kind: "reminder", workspaceId: invoice.workspace_id, invoiceId: invoice.id, offset: invoice.offset, mail: invoiceMail(invoice.snapshot, true) });
-    if (queued) await logActivity(client, invoice.workspace_id, invoice.id, "reminder-queued", null, "Day " + invoice.offset + " after due date");
+      "and x.kind='reminder' and (x.offset_days>=o.offset or x.state in ('queued','processing','submitting','unknown'))) ";
+
+async function queueReminders() {
+  // Take each workspace's oldest eligible invoice before any workspace's second.
+  const { rows } = await database().query<ReminderCandidate>(
+    "select i.workspace_id,i.id " + eligibleReminderInvoices +
+    "order by row_number() over (partition by i.workspace_id order by i.due_date,i.id),i.due_date,i.id limit 40");
+  for (const candidate of rows) {
+    // Release admission counters per invoice. Concurrent requests may need
+    // the same account counter in a different workspace.
+    await transaction(async client => {
+      const keys = [candidate.workspace_id, candidate.id];
+      const locked = await one(client, "select id from invoices where workspace_id=$1 and id=$2 for update skip locked", keys);
+      if (!locked) return;
+      const invoice = await one<Eligible>(client,
+        "select i.workspace_id,i.id,i.snapshot,o.offset,coalesce(i.issued_by,w.created_by) as initiator_uid " +
+        eligibleReminderInvoices + "and i.workspace_id=$1 and i.id=$2", keys);
+      if (!invoice || !allowRecipient(invoice.snapshot.recipient)) return;
+      const queued = await enqueue(client, { key: "reminder:" + invoice.workspace_id + ":" + invoice.id + ":" + invoice.offset,
+        kind: "reminder", workspaceId: invoice.workspace_id, initiatorUid: invoice.initiator_uid, invoiceId: invoice.id,
+        offset: invoice.offset, mail: invoiceMail(invoice.snapshot, true) });
+      if (queued) {
+        await logActivity(client, invoice.workspace_id, invoice.id, "reminder-queued", null, "Day " + invoice.offset + " after due date");
+      } else {
+        // Wait before retrying admission for this invoice.
+        await client.query("update invoices set reminder_retry_at=now()+interval '5 minutes' where workspace_id=$1 and id=$2", keys);
+      }
+    });
   }
 }
 
@@ -179,6 +214,12 @@ export async function runScheduler() {
     "where state='processing' and claimed_at<now()-interval '5 minutes'");
   await db.query("update outbox set state='unknown' where state='submitting' and claimed_at<now()-interval '5 minutes'");
   await db.query("update outbox set state='cancelled' where state in ('queued','processing') and expires_at<=now()");
-  await transaction(queueReminders);
-  await Promise.all(Array.from({ length: 4 }, () => dispatch()));
+  await queueReminders();
+  // Reserve a claim for each class, then let either class use the remaining slots.
+  const reserved = (await Promise.all([claim(undefined, "account"), claim(undefined, "workspace")]))
+    .filter(row => row !== undefined);
+  await Promise.all([
+    ...reserved.map(sendClaim),
+    ...Array.from({ length: 4 - reserved.length }, () => dispatch()),
+  ]);
 }

@@ -2,6 +2,7 @@
   "version": "7",
   "dialect": "postgresql",
   "entries": [
-    { "idx": 0, "version": "7", "when": 1796185200000, "tag": "0000_open_balance", "breakpoints": true }
+    { "idx": 0, "version": "7", "when": 1796185200000, "tag": "0000_open_balance", "breakpoints": true },
+    { "idx": 1, "version": "7", "when": 1797364800000, "tag": "0001_mail_budgets", "breakpoints": true }
   ]
 }

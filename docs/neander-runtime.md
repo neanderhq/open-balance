@@ -10,9 +10,9 @@ To give approved members access to reserved password reset capacity, set `OPEN_B
 
 The Compose recipe opts in to the optional server-only `NEANDER_AUTH_ACCOUNT_LINK_URL` from Identity Platform. Managed auth supplies it in preview and Publish when the binding is ready. Firebase sign-in uses the existing required auth bindings. Verification and reset requests return a generic unavailable response while the account-link binding is missing. Open Balance uses its preview or published Google workload identity to request codes, places them in its environment's account-action URLs, and sends the existing branded HTML and text through managed SES. User identity and code redemption stay with Identity Platform. Managed auth owns the binding and tenant settings. Verify real code redemption and email receipt separately in each managed environment.
 
-## Scheduled reminders
+## Scheduled email delivery
 
-The application owns the reminder policy and pending work in PostgreSQL. EventBridge Scheduler invokes the provisioned function, which submits an authenticated POST to the application’s `/api/jobs/tick` endpoint. The function accepts a callback token in the schedule’s target input. The callback token and encryption key derive independently from the generated runtime secret. Keep that secret stable for a deployment with existing queued messages.
+The application owns the reminder policy and pending deliveries in PostgreSQL. On managed HTTPS deployments, the `/ready` startup probe waits for the migration and registration of the delivery schedule. The schedule processes retries and quota-deferred mail even when overdue reminders are disabled. EventBridge Scheduler invokes the provisioned function, which submits an authenticated POST to the application’s `/api/jobs/tick` endpoint. The function accepts a callback token in the schedule’s target input. The callback token and encryption key derive independently from the generated runtime secret. Keep that secret stable for a deployment with existing queued messages.
 
 Validate unattended execution after a normal Publish at the bound HTTPS origin. Desktop previews bind to localhost. Cloud preview URLs require a separate viewer grant. Use controlled recipients in both environments and record preview checks separately from scheduled execution after Publish.
 
