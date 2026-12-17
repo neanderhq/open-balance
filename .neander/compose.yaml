@@ -65,6 +65,11 @@ x-neander:
       source: user
       provider: null
     - service: web
+      name: OPEN_BALANCE_RECOVERY_RECIPIENTS
+      required: false
+      source: user
+      provider: null
+    - service: web
       name: OPEN_BALANCE_DEMO
       required: false
       source: user

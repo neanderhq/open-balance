@@ -26,7 +26,7 @@ export function nativeAuth() {
   return getAuth(app).tenantManager().authForTenant(config.tenantId);
 }
 
-export type Actor = { uid: string; email: string; verified: boolean };
+export type Actor = { uid: string; email: string; verified: boolean; authenticatedAt: number };
 export async function identity(request: Request, requireVerified = true): Promise<Actor> {
   const token = request.headers.get("authorization")?.match(/^Bearer ([A-Za-z0-9_.-]+)$/)?.[1];
   if (!token || token.length > 12000) throw new HttpError(401, "Sign in to continue.");
@@ -41,7 +41,7 @@ export async function identity(request: Request, requireVerified = true): Promis
   }
   if (!decoded.email) throw new HttpError(403, "Use an account with an email address.");
   if (requireVerified && !decoded.email_verified) throw new HttpError(403, "Verify your email to enter your workspace.");
-  return { uid: decoded.uid, email: decoded.email.toLowerCase(), verified: decoded.email_verified === true };
+  return { uid: decoded.uid, email: decoded.email.toLowerCase(), verified: decoded.email_verified === true, authenticatedAt: decoded.auth_time };
 }
 
 export type Membership = { id: string; name: string; role: "owner" | "finance"; billing_email: string; reminder_days: number[]; reminders_enabled: boolean; demo_loaded: boolean };

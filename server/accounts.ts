@@ -1,5 +1,6 @@
-import { createHash, createHmac, randomBytes } from "node:crypto";
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import type { PoolClient } from "pg";
+import { setTimeout as delay } from "node:timers/promises";
 import { z } from "zod";
 import { managedAccountCode } from "./account-links";
 import { access, type Actor } from "./auth";
@@ -8,11 +9,17 @@ import { database, logActivity, one, transaction } from "./db";
 import { dispatch } from "./deliveries";
 import { HttpError } from "./http";
 import { composeMail, enqueue, mailLimitReached, reserveMailAdmission } from "./mail";
+import { reservedRecoveryWorkspace } from "./recovery-browser";
 import { email, workspaceInput } from "./validation";
 
 export async function listWorkspaces(actor: Actor) {
-  return (await database().query("select w.id,w.name,m.role from members m join workspaces w on w.id=m.workspace_id " +
-    "where m.uid=$1 and m.active order by w.name,w.id", [actor.uid])).rows;
+  const { rows } = await database().query<{id: string; name: string; role: string; recovery_eligible: boolean}>(
+    "select w.id,w.name,m.role, " +
+    "(w.created_at <= statement_timestamp() - interval '7 days' and lower(m.email) = $2) as recovery_eligible " +
+    "from members m join workspaces w on w.id=m.workspace_id where m.uid=$1 and m.active order by w.name,w.id",
+    [actor.uid, actor.email]);
+  const workspaces = rows.map(({ id, name, role }) => ({ id, name, role }));
+  return { workspaces, recoveryWorkspaceId: rows.find(row => row.recovery_eligible)?.id };
 }
 
 export async function createWorkspace(actor: Actor, value: unknown) {
@@ -31,19 +38,133 @@ export async function createWorkspace(actor: Actor, value: unknown) {
   });
 }
 
-async function reserveAuthRequest(kind: "verify" | "reset", address: string) {
+const resetBudgetPrefix = "reset-budget:";
+const resetAggregateLimit = 30;
+const publicResetLimit = 24;
+const workspaceResetReserve = 2;
+const maxVerifiedRequestsPerWorkspace = 2;
+const publicResetRetryDelays = [30, 75, 150, 200];
+const resetBudgetBusy = Symbol("reset budget busy");
+const staleRecoveryProof = Symbol("stale recovery proof");
+let publicResetAdmissions = 0;
+let verifiedAdmissionHeld = false;
+const verifiedResetRecipients = new Set<string>();
+const verifiedWorkspaceRequests = new Map<string, number>();
+const verifiedResetWaiters = new Set<() => void>();
+
+async function acquireVerifiedReset() {
+  if (!verifiedAdmissionHeld) {
+    verifiedAdmissionHeld = true;
+    return true;
+  }
+  if (verifiedResetWaiters.size >= 4) return false;
+  return new Promise<boolean>(resolve => {
+    const next = () => {
+      clearTimeout(timeout);
+      verifiedResetWaiters.delete(next);
+      resolve(true);
+    };
+    const timeout = setTimeout(() => {
+      verifiedResetWaiters.delete(next);
+      resolve(false);
+    }, 1200);
+    verifiedResetWaiters.add(next);
+  });
+}
+
+function removeVerifiedReset(workspaceId: string, address: string) {
+  verifiedResetRecipients.delete(address);
+  const remaining = (verifiedWorkspaceRequests.get(workspaceId) ?? 1) - 1;
+  if (remaining) verifiedWorkspaceRequests.set(workspaceId, remaining);
+  else verifiedWorkspaceRequests.delete(workspaceId);
+}
+
+async function reserveAuthRequest(kind: "verify" | "reset", address: string, client: PoolClient | ReturnType<typeof database>) {
   const hash = createHmac("sha256", secret("auth-rate")).update(kind + ":" + address).digest("hex");
-  const row = await one<{ requested_at: Date }>(database(),
-    "insert into auth_rates(rate_key) values ($1) on conflict(rate_key) do update set requested_at=now() " +
-    "where auth_rates.requested_at<now()-interval '2 minutes' returning requested_at", [hash]);
+  const row = await one<{ requested_at: Date }>(client,
+    "insert into auth_rates(rate_key,requested_at) values ($1,statement_timestamp()) " +
+    "on conflict(rate_key) do update set requested_at=excluded.requested_at " +
+    "where auth_rates.requested_at<excluded.requested_at-interval '2 minutes' returning requested_at", [hash]);
   return row && { key: kind + ":" + hash + ":" + row.requested_at.getTime() };
 }
 
-export async function sendAccountEmail(kind: "verify" | "reset", input: { actor: Actor } | { email: unknown }) {
+async function reserveResetRequest(address: string, workspaceId?: string) {
+  if (workspaceId) {
+    const workspaceRequests = verifiedWorkspaceRequests.get(workspaceId) ?? 0;
+    if (verifiedResetRecipients.has(address)) return;
+    if (workspaceRequests >= maxVerifiedRequestsPerWorkspace) return resetBudgetBusy;
+    verifiedResetRecipients.add(address);
+    verifiedWorkspaceRequests.set(workspaceId, workspaceRequests + 1);
+    if (!await acquireVerifiedReset()) {
+      removeVerifiedReset(workspaceId, address);
+      return resetBudgetBusy;
+    }
+  } else {
+    if (publicResetAdmissions >= 2) return resetBudgetBusy;
+    publicResetAdmissions++;
+  }
+  try {
+    const reserve = () => transaction(async client => {
+      let workspacePrefix: string | null = null;
+      if (workspaceId) {
+        await client.query("set local lock_timeout = '1s'");
+        const membership = await one(client,
+          "select m.uid from members m join workspaces w on w.id=m.workspace_id " +
+          "where m.workspace_id=$1 and lower(m.email)=$2 and m.active " +
+          "and w.created_at<=statement_timestamp()-interval '7 days' limit 1 for share of m", [workspaceId,address]);
+        if (!membership) return staleRecoveryProof;
+        workspacePrefix = resetBudgetPrefix + createHmac("sha256", secret("auth-rate")).update(workspaceId).digest("hex") + ":";
+        await client.query("select pg_advisory_xact_lock(21576241, 1)");
+      } else {
+        const lock = await one<{ acquired: boolean }>(client, "select pg_try_advisory_xact_lock(21576241, 1) as acquired");
+        if (!lock?.acquired) return resetBudgetBusy;
+      }
+      await client.query("delete from auth_rates where requested_at<statement_timestamp()-interval '2 minutes'");
+      const usage = await one<{ aggregate: number; workspace: number }>(client,
+        "select count(*)::int as aggregate, count(*) filter (where starts_with(rate_key,$2))::int as workspace " +
+        "from auth_rates where starts_with(rate_key,$1)", [resetBudgetPrefix,workspacePrefix]);
+      const needsReserve = usage!.aggregate >= publicResetLimit;
+      if (usage!.aggregate >= resetAggregateLimit ||
+          (needsReserve && (!workspacePrefix || usage!.workspace >= workspaceResetReserve))) return;
+
+      const reservation = await reserveAuthRequest("reset", address, client);
+      if (reservation) {
+        await client.query("insert into auth_rates(rate_key,requested_at) values ($1,statement_timestamp())",
+          [(needsReserve ? workspacePrefix! : resetBudgetPrefix) + randomUUID()]);
+      }
+      return reservation;
+    });
+    let reservation = await reserve();
+    for (const retryDelay of publicResetRetryDelays) {
+      if (reservation !== resetBudgetBusy) break;
+      // A retry starts a new transaction after the delay, leaving the connection free.
+      await delay(retryDelay);
+      reservation = await reserve();
+    }
+    return reservation;
+  } catch (error) {
+    if (workspaceId && (error as { code?: string })?.code === "55P03") return resetBudgetBusy;
+    throw error;
+  } finally {
+    if (workspaceId) {
+      removeVerifiedReset(workspaceId, address);
+      const next = verifiedResetWaiters.values().next().value;
+      if (next) next();
+      else verifiedAdmissionHeld = false;
+    } else {
+      publicResetAdmissions--;
+    }
+  }
+}
+
+export async function sendAccountEmail(kind: "verify" | "reset", input: { actor: Actor } | { email: unknown; recoveryCookie?: string | null }) {
   const target = "actor" in input ? input.actor.email : email.parse(input.email);
   if (("actor" in input && input.actor.verified) || !allowRecipient(target)) return { requested: true };
-  const reservation = await reserveAuthRequest(kind, target);
-  if (!reservation) return { requested: true };
+  let reservation = "actor" in input ? await reserveAuthRequest(kind, target, database()) :
+    await reserveResetRequest(target, reservedRecoveryWorkspace(target, input.recoveryCookie));
+  if (reservation === staleRecoveryProof) reservation = await reserveResetRequest(target);
+  if (reservation === resetBudgetBusy) throw new HttpError(429,"Password reset is busy. Wait a moment and try again.");
+  if (!reservation || reservation === staleRecoveryProof) return { requested: true };
   const appOrigin = origin();
   const code = await managedAccountCode(kind, target);
   if (code === null) return { requested: true };

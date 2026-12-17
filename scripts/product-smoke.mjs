@@ -343,6 +343,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
     GOOGLE_CLOUD_PROJECT:"open-balance-fixture",NEANDER_STORAGE_BUCKET:"open-balance-fixture",
     STORAGE_EMULATOR_HOST:new URL("/storage/v1",containerUrl(protocol.url)).href,
     OPEN_BALANCE_TEST_RECIPIENTS:[ownerEmail,financeEmail,billingEmail,outsiderEmail,...quotaRecipients].join(","),OPEN_BALANCE_DEMO:"1",
+    OPEN_BALANCE_RECOVERY_RECIPIENTS:[ownerEmail,financeEmail].join(","),
   };
   const call = async (uri, token, method="GET", body) => await fetch(origin+"/api/app"+uri,{
     method,headers:{ ...(token?{authorization:"Bearer "+token}:{}), ...(body!==undefined?{"content-type":"application/json"}:{}) },
@@ -824,12 +825,100 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
 
       const freshContext=await browser.newContext();
       const fresh=await freshContext.newPage();
-      await fresh.goto(origin);
-      await fresh.getByRole("button",{name:"Forgot password?"}).click();
-      await fresh.getByLabel("Email address").fill(ownerEmail);
-      await fresh.getByRole("button",{name:"Request reset link"}).click();
-      await fresh.getByRole("status").filter({hasText:"a reset link has been requested"}).waitFor();
-      const reset=actionUrl(findMail(protocol.messages,"Reset",ownerEmail),origin);
+      const resetFixture=databaseUrl ? new pg.Client({connectionString:databaseUrl}) : undefined;
+      const reservedPrefix="reset-budget:browser-fixture:"+randomUUID()+":";
+      if(resetFixture) await resetFixture.connect();
+      let reset, recoveryProofCookie;
+      try {
+        const attempts=protocol.accountRequests.length;
+        if (resetFixture) {
+          const openWorkspaces=token=>freshContext.request.get(origin+"/api/app/workspaces",{headers:{authorization:"Bearer "+token}});
+          const resetInBrowser=email=>freshContext.request.post(origin+"/api/app/reset",{data:{email},timeout:2500});
+          await resetFixture.query("BEGIN");
+          await resetFixture.query("SELECT pg_advisory_xact_lock(21576241, 1)");
+          try {
+            const [dashboard,...deferred]=await Promise.all([
+              openWorkspaces(ownerToken),
+              ...[ownerEmail,financeEmail,outsiderEmail].map(resetInBrowser),
+            ]);
+            assert.equal(dashboard.status(),200);
+            for (const result of deferred) {
+              assert.equal(result.status(),429);
+              assert.deepEqual(await result.json(),{error:"Password reset is busy. Wait a moment and try again."});
+            }
+            assert.equal(protocol.accountRequests.length,attempts);
+          } finally {
+            await resetFixture.query("ROLLBACK");
+          }
+          const ownerWorkspace=membership.workspaces[0].id;
+          await resetFixture.query("UPDATE workspaces SET created_at=statement_timestamp()-interval '8 days' WHERE id=$1",[ownerWorkspace]);
+          // The isolated fixture already exercised password reset for the second account earlier.
+          await resetFixture.query("UPDATE auth_rates SET requested_at=statement_timestamp()-interval '3 minutes'");
+          await resetFixture.query(`INSERT INTO auth_rates(rate_key,requested_at)
+            SELECT $1 || tick, statement_timestamp() FROM generate_series(1, 24 - (
+              SELECT count(*)::int FROM auth_rates
+              WHERE starts_with(rate_key, 'reset-budget:') AND requested_at>=statement_timestamp()-interval '2 minutes'
+            )) tick`,[reservedPrefix]);
+          const ordinary=await call("/reset",undefined,"POST",{email:ownerEmail});
+          assert.deepEqual(await ordinary.json(),{requested:true});
+          assert.equal(protocol.accountRequests.length,attempts);
+          const newAccount=await openWorkspaces(outsider);
+          assert.equal(newAccount.status(),200);
+          assert.equal(newAccount.headers()["set-cookie"],undefined);
+          const created=await call("/workspaces",outsider,"POST",{name:"Independent fixture",billingEmail:outsiderEmail});
+          assert.equal(created.status,200);
+          const independent=await created.json();
+          await resetFixture.query("UPDATE workspaces SET created_at=statement_timestamp()-interval '8 days' WHERE id=$1",[independent.id]);
+          const agedAccount=await openWorkspaces(outsider);
+          assert.equal(agedAccount.status(),200);
+          assert.equal(agedAccount.headers()["set-cookie"],undefined);
+          assert.deepEqual(await (await resetInBrowser(outsiderEmail)).json(),{requested:true});
+          assert.equal(protocol.accountRequests.length,attempts);
+          assert.equal((await openWorkspaces(ownerToken)).status(),200);
+          assert.equal((await openWorkspaces(financeToken)).status(),200);
+          const recognized=(await freshContext.cookies(origin+"/api/app/reset")).find(cookie=>cookie.name==="open_balance_recovery");
+          assert.ok(recognized?.httpOnly,"the browser has a private recovery proof");
+          recoveryProofCookie=`${recognized.name}=${recognized.value}`;
+          assert.equal(recognized.value.split("~").length,2,"both established accounts retain their proof in the same browser");
+          await resetFixture.query("BEGIN");
+          let verifiedReset;
+          try {
+            await resetFixture.query("SELECT pg_advisory_xact_lock(21576241, 1)");
+            verifiedReset=resetInBrowser(financeEmail);
+            const ordinaryRequests=[ownerEmail,financeEmail].map(email=>call("/reset",undefined,"POST",{email}));
+            let waiting=false;
+            for(let attempt=0;attempt<30&&!waiting;attempt++) {
+              const {rows:[lock]}=await resetFixture.query(`SELECT EXISTS (
+                SELECT FROM pg_locks WHERE locktype='advisory' AND classid=21576241 AND objid=1 AND NOT granted
+              ) AS waiting`);
+              waiting=lock.waiting;
+              if(!waiting)await delay(20);
+            }
+            assert.ok(waiting,"the verified reset waits for the shared budget");
+            for(const response of await Promise.all(ordinaryRequests)) {
+              assert.equal(response.status,429);
+              assert.deepEqual(await response.json(),{error:"Password reset is busy. Wait a moment and try again."});
+            }
+            assert.equal(protocol.accountRequests.length,attempts);
+          } finally {
+            await resetFixture.query("ROLLBACK");
+          }
+          assert.deepEqual(await (await verifiedReset).json(),{requested:true});
+          assert.equal(protocol.accountRequests.length,attempts+1);
+        }
+        await fresh.goto(origin);
+        await fresh.getByRole("button",{name:"Forgot password?"}).click();
+        await fresh.getByLabel("Email address").fill(ownerEmail);
+        await fresh.getByRole("button",{name:"Request reset link"}).click();
+        await fresh.getByRole("status").filter({hasText:"a reset link has been requested"}).waitFor();
+        assert.equal(protocol.accountRequests.length,attempts+(resetFixture ? 2 : 1));
+        reset=actionUrl(findMail(protocol.messages,"Reset",ownerEmail),origin);
+      } finally {
+        if (resetFixture) {
+          try { await resetFixture.query("DELETE FROM auth_rates WHERE starts_with(rate_key,$1)",[reservedPrefix]); }
+          finally { await resetFixture.end(); }
+        }
+      }
       await fresh.goto(reset);
       await fresh.getByLabel(/^New password/).fill(password+"-changed");
       await fresh.getByRole("button",{name:"Reset password",exact:true}).click();
@@ -930,6 +1019,30 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       const member=team.members.find(row=>row.email===financeEmail);
       assert.equal((await call(workspace+"/team/"+member.uid,refreshedOwner,"DELETE")).status,200);
       assert.equal((await call(invoiceUrl+"/pdf",financeToken)).status,404);
+      if(databaseUrl&&recoveryProofCookie){
+        const fixtureDb=new pg.Client({connectionString:databaseUrl});
+        await fixtureDb.connect();
+        const prefix="reset-budget:removed-member-fixture:"+randomUUID()+":";
+        try{
+          await fixtureDb.query("UPDATE auth_rates SET requested_at=statement_timestamp()-interval '3 minutes'");
+          await fixtureDb.query(`INSERT INTO auth_rates(rate_key,requested_at)
+            SELECT $1 || tick, statement_timestamp() FROM generate_series(1,24) tick`,[prefix]);
+          const since=protocol.accountRequests.length;
+          const fromProof=email=>fetch(origin+"/api/app/reset",{
+            method:"POST",headers:{"content-type":"application/json",cookie:recoveryProofCookie},body:JSON.stringify({email}),
+          });
+          assert.deepEqual(await (await fromProof(financeEmail)).json(),{requested:true});
+          assert.equal(protocol.accountRequests.length,since);
+          assert.deepEqual(await (await fromProof(ownerEmail)).json(),{requested:true});
+          assert.deepEqual(protocol.accountRequests.slice(since),[{purpose:"reset",email:ownerEmail}]);
+          await fixtureDb.query("DELETE FROM auth_rates WHERE starts_with(rate_key,$1)",[prefix]);
+          assert.deepEqual(await (await fromProof(financeEmail)).json(),{requested:true});
+          assert.deepEqual(protocol.accountRequests.slice(since+1),[{purpose:"reset",email:financeEmail}]);
+        }finally{
+          try{await fixtureDb.query("DELETE FROM auth_rates WHERE starts_with(rate_key,$1)",[prefix]);}
+          finally{await fixtureDb.end();}
+        }
+      }
       assert.deepEqual(errors,[]);
       await saveEmailCaptures(browser,protocol.messages,origin,email,stressed);
     } catch (error) {

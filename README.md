@@ -16,6 +16,8 @@ For qualification, set the deployment’s exact designated test recipient addres
 
 ## Operating behavior
 
+- Password reset requests share a provider limit. A deployment can reserve some capacity for approved addresses. An eligible browser needs a verified sign-in during the past 30 days through a workspace at least seven days old. The reset still requires the emailed link.
+
 - Drafts stay editable until issue. Issuing freezes the numbered invoice, seller, billing recipient and item amounts. A retry of the same operation keeps its number and PDF.
 - Send acceptance means the email provider accepted the submission. The activity view distinguishes queued work, confirmed failure and unknown outcomes. Retry is available after a definitive rejection. A lost acknowledgement is held for review.
 - Invitations, invoices, reminders and manual retries share rolling 24-hour limits of 20 per workspace and 30 per initiating account. Each provider attempt, including automatic retries, also counts against the dispatch limits. Workspace dispatch has a 60-per-minute application budget, with a separate 30-per-minute budget for verification and recovery.

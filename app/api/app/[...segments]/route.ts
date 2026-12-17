@@ -5,7 +5,8 @@ import { downloadPdf, editDraft, exportCsv, getWorkspace, invoiceDetail, issueIn
   saveCustomer, saveDraft, saveReminderPolicy, updateWorkspace } from "@/server/billing";
 import { transaction } from "@/server/db";
 import { loadDemo } from "@/server/demo";
-import { body, handle, HttpError } from "@/server/http";
+import { body, handle, HttpError, json } from "@/server/http";
+import { recoveryBrowserCookie } from "@/server/recovery-browser";
 import { email, uuid } from "@/server/validation";
 
 type Context = { params: Promise<{ segments: string[] }> };
@@ -22,7 +23,7 @@ async function run(request: Request, context: Context) {
   }
   if (length === 1 && area === "reset" && method === "POST") {
     const payload = z.object({ email }).parse(await body(request));
-    return await sendAccountEmail("reset", payload);
+    return await sendAccountEmail("reset", { ...payload, recoveryCookie: request.headers.get("cookie") });
   }
   if (length === 1 && area === "verify" && method === "POST") {
     return await sendAccountEmail("verify", { actor: await identity(request, false) });
@@ -30,7 +31,15 @@ async function run(request: Request, context: Context) {
 
   const actor = await identity(request);
   if (length === 1 && area === "workspaces") {
-    if (method === "GET") return { workspaces: await listWorkspaces(actor) };
+    if (method === "GET") {
+      const { workspaces, recoveryWorkspaceId } = await listWorkspaces(actor);
+      const response = json({ workspaces });
+      if (actor.verified && recoveryWorkspaceId) {
+        const cookie = recoveryBrowserCookie(actor.email, recoveryWorkspaceId, actor.authenticatedAt, request.headers.get("cookie"));
+        if (cookie) response.headers.append("Set-Cookie", cookie);
+      }
+      return response;
+    }
     if (method === "POST") return await createWorkspace(actor, await body(request));
   }
   if (length === 1 && area === "accept-invite" && method === "POST") return await acceptInvite(actor, await body(request));

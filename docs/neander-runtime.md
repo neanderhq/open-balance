@@ -6,6 +6,8 @@ Normal Staging Publish checks `/api/ready` as a declared capability probe and ch
 
 In a qualification environment, set `OPEN_BALANCE_TEST_RECIPIENTS` to the comma-separated list of exact designated test addresses before sending. Set `OPEN_BALANCE_DEMO=1` to enable fictional sample data. Configure those app settings in the preview environment or in the published deployment’s environment settings. Leave them unset for an ordinary clean installation.
 
+To give approved members access to reserved password reset capacity, set `OPEN_BALANCE_RECOVERY_RECIPIENTS` to their exact verified email addresses, separated by commas. Members still need an active membership in a workspace at least seven days old and a recent verified sign-in on the same browser. Removing an address also disables its existing browser proofs for the reserve. All members can request password resets through the public allocation.
+
 The Compose recipe opts in to the optional server-only `NEANDER_AUTH_ACCOUNT_LINK_URL` from Identity Platform. Managed auth supplies it in preview and Publish when the binding is ready. Firebase sign-in uses the existing required auth bindings. Verification and reset requests return a generic unavailable response while the account-link binding is missing. Open Balance uses its preview or published Google workload identity to request codes, places them in its environment's account-action URLs, and sends the existing branded HTML and text through managed SES. User identity and code redemption stay with Identity Platform. Managed auth owns the binding and tenant settings. Verify real code redemption and email receipt separately in each managed environment.
 
 ## Scheduled email delivery
