@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 
+const requireRuntime = createRequire("/run/secrets/package.json");
 const accountLinkPath = "/cloud/auth/account-link";
 const result = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("issued"), code: z.string().regex(/^[!-~]{1,2048}$/) }),
@@ -44,13 +46,13 @@ export async function managedAccountCode(purpose: "verify" | "reset", email: str
   try {
     if (process.env.NEANDER_AUTH_ACCOUNT_LINK_URL !== undefined
       || process.env.NEANDER_PUBLISHED_RUNTIME_URL !== undefined
-      || process.env.NEANDER_AUTH_CREDENTIAL_MODE === "app-pass") {
+      || process.env.NEANDER_AUTH_CREDENTIAL_MODE !== undefined) {
       return await publishedAccountCode(purpose, email);
     }
 
     const previewHelper = process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
-    if (!previewHelper) throw new Error("Preview account-link helper is unavailable");
-    const { requestPreviewAccountLink } = createRequire(previewHelper)(previewHelper) as {
+    if (!previewHelper || !isAbsolute(previewHelper)) throw new Error("Preview account-link helper is unavailable");
+    const { requestPreviewAccountLink } = requireRuntime(previewHelper) as {
       requestPreviewAccountLink(purpose: "verify" | "reset", email: string): Promise<string | null>;
     };
     const code = await requestPreviewAccountLink(purpose, email);

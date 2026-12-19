@@ -137,6 +137,7 @@ test("broker denial, redirect and malformed codes return the generic error", asy
     new Response(null, { status: 403 }),
     Response.redirect("https://other.example.test"),
     Response.json({ status: "issued", code: "invalid\ncode" }),
+    Response.json({ status: "issued", code: null }),
   ];
   for (const response of responses) {
     fetch.mock.mockImplementationOnce(async () => response);
@@ -144,7 +145,7 @@ test("broker denial, redirect and malformed codes return the generic error", asy
   }
   fetch.mock.mockImplementationOnce(async () => Response.json({ status: "issued", code: fixtureCode }));
   assert.equal(await managedAccountCode("reset", recipient), fixtureCode);
-  assert.equal(fetch.mock.callCount(), 4);
+  assert.equal(fetch.mock.callCount(), 5);
 });
 
 test("managed Preview loads its mounted account-link helper for both actions", async context => {
@@ -155,6 +156,11 @@ test("managed Preview loads its mounted account-link helper for both actions", a
   assert.equal(await managedAccountCode("reset", recipient), "reset:" + recipient);
   assert.equal(await managedAccountCode("reset", "missing@example.test"), null);
   await assert.rejects(managedAccountCode("verify", "malformed@example.test"), unavailable);
+  process.env.NEANDER_AUTH_CREDENTIAL_MODE = "google-id-token";
+  await assert.rejects(managedAccountCode("verify", recipient), unavailable);
+  delete process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+  process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER = "preview.cjs";
+  await assert.rejects(managedAccountCode("verify", recipient), unavailable);
   process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER = preview + ".missing";
   await assert.rejects(managedAccountCode("verify", recipient), unavailable);
   assert.equal(fetch.mock.callCount(), 0);
