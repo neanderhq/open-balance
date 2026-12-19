@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -28,14 +28,11 @@ assert.ok(
 const origin = listenUrl.origin;
 const appContainer = `open-balance-template-${randomUUID()}`;
 const temporary = await mkdtemp(join(tmpdir(), "open-balance-template-"));
-const bundle = join(temporary, "environment");
 const listenHost = listenUrl.hostname === "localhost" ? "127.0.0.1" : listenUrl.hostname;
 const hostNetwork = process.platform === "linux";
 const networking = hostNetwork
   ? ["--network", "host", "--env", `PORT=${listenUrl.port}`, "--env", `HOSTNAME=${listenHost.replace(/^\[|\]$/g, "")}`]
   : ["--publish", `${listenHost}:${listenUrl.port}:8080`];
-let fixture;
-let containerAttempted = false;
 
 function containerUrl(value) {
   const url = new URL(value);
@@ -63,8 +60,78 @@ async function expectReadyDatabase() {
   assert.deepEqual(await response.json(), { status: "ready" });
 }
 
-try {
-  fixture = await createProductFixture({ origin, containerUrl, databaseUrl });
+async function withFixture(check) {
+  const fixture = await createProductFixture({ origin, containerUrl, databaseUrl });
+  try {
+    await check(fixture);
+  } finally {
+    await fixture.close();
+  }
+}
+
+async function withApp(environment, bindings, mounts, check) {
+  const bundle = join(temporary, `environment-${randomUUID()}`);
+  await writeFile(bundle, environmentLines({
+    ...bindings,
+    DATABASE_URL: containerUrl(databaseUrl),
+    OPEN_BALANCE_ORIGIN: origin,
+    OPEN_BALANCE_RUNTIME_SECRET: runtimeSecret,
+  }), { mode: 0o444 });
+  try {
+    await docker("docker", [
+      "run", "--detach", "--pull=never", "--init", "--name", appContainer,
+      "--mount", `type=bind,source=${bundle},target=/run/secrets/neander_environment,readonly`,
+      ...mounts,
+      ...networking,
+      ...Object.entries(environment).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
+      image,
+    ], { timeout: 60_000 });
+    await waitReady(origin);
+    await expectReadyDatabase();
+    await check();
+  } finally {
+    await docker("docker", ["rm", "--force", appContainer], { timeout: 30_000 }).catch(error => {
+      if (!error.stderr?.includes("No such container")) throw error;
+    });
+  }
+}
+
+async function verifyPreviewImage(fixture) {
+  const directory = join(temporary, "preview");
+  const mount = "/run/secrets/open-balance-preview";
+  const helper = "account-link.cjs";
+  await mkdir(directory, { mode: 0o755 });
+  const environment = { ...fixture.environment };
+  for (const binding of [
+    "NEANDER_AUTH_CREDENTIAL_MODE", "NEANDER_AUTH_ACCOUNT_LINK_URL",
+    "NEANDER_PUBLISHED_RUNTIME_URL", "NEANDER_STARTING_KEY_FILE",
+  ]) delete environment[binding];
+  environment.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER = `${mount}/${helper}`;
+  environment.OPEN_BALANCE_TEST_RECIPIENTS = fixture.previewRecipients.join(",");
+
+  await withApp(environment, {}, [
+    "--mount", `type=bind,source=${directory},target=${mount},readonly`,
+  ], () => fixture.verifyPreview(async fixtureUrl => {
+    // The helper is installed after testing the same container with the mount empty.
+    const endpoint = new URL("/fixture/preview/account-link", fixtureUrl).href;
+    await writeFile(join(directory, helper), `
+      exports.requestPreviewAccountLink = async (purpose, email) => {
+        const response = await fetch(${JSON.stringify(endpoint)}, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ purpose, email }),
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!response.ok) throw new Error("Preview account link unavailable");
+        const result = await response.json();
+        return result.status === "issued" ? result.code : null;
+      };
+    `, { mode: 0o444 });
+  }));
+  console.log("Open Balance built-image Preview verification and reset passed, including missing helper and rejected identity.");
+}
+
+async function verifyPublishedImage(fixture) {
   const {
     NEANDER_AUTH_CREDENTIAL_MODE,
     NEANDER_AUTH_ACCOUNT_LINK_URL,
@@ -72,42 +139,23 @@ try {
     ...environment
   } = fixture.environment;
   const mountedKey = "/run/secrets/neander_starting_key";
-  await writeFile(bundle, environmentLines({
+  await withApp({ ...environment, NEANDER_STARTING_KEY_FILE: mountedKey }, {
     NEANDER_AUTH_CREDENTIAL_MODE,
     NEANDER_AUTH_ACCOUNT_LINK_URL,
-    DATABASE_URL: containerUrl(databaseUrl),
-    OPEN_BALANCE_ORIGIN: origin,
-    OPEN_BALANCE_RUNTIME_SECRET: runtimeSecret,
-  }), { mode: 0o444 });
-  containerAttempted = true;
-  await docker("docker", [
-    "run", "--detach", "--pull=never", "--init", "--name", appContainer,
-    "--mount", `type=bind,source=${bundle},target=/run/secrets/neander_environment,readonly`,
+  }, [
     "--mount", `type=bind,source=${startingKeyFile},target=${mountedKey},readonly`,
-    "--env", `NEANDER_STARTING_KEY_FILE=${mountedKey}`,
-    ...networking,
-    ...Object.entries(environment).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
-    image,
-  ], { timeout: 60_000 });
-  await waitReady(origin);
-  await expectReadyDatabase();
-  const entry = await fetch(origin, { signal: AbortSignal.timeout(5_000) });
-  assert.ok(entry.ok, "The built image serves the normal public entry.");
-  assert.match(entry.headers.get("content-type"), /^text\/html/);
-  await fixture.verify({ origin, restart });
+  ], async () => {
+    const entry = await fetch(origin, { signal: AbortSignal.timeout(5_000) });
+    assert.ok(entry.ok, "The built image serves the normal public entry.");
+    assert.match(entry.headers.get("content-type"), /^text\/html/);
+    await fixture.verify({ origin, restart });
+  });
   console.log("Open Balance built-image template smoke passed with disposable PostgreSQL and controlled provider fixtures.");
+}
+
+try {
+  await withFixture(verifyPreviewImage);
+  await withFixture(verifyPublishedImage);
 } finally {
-  try {
-    if (containerAttempted) {
-      await docker("docker", ["rm", "--force", appContainer], { timeout: 30_000 }).catch(error => {
-        if (!error.stderr?.includes("No such container")) throw error;
-      });
-    }
-  } finally {
-    try {
-      await fixture?.close();
-    } finally {
-      await rm(temporary, { recursive: true, force: true });
-    }
-  }
+  await rm(temporary, { recursive: true, force: true });
 }
