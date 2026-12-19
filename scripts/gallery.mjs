@@ -20,7 +20,7 @@ async function installGalleryRoutes(context, origin, fixture, unexpected) {
     apiKey: "gallery-fixture", projectId: "demo-open-balance", tenantId: "gallery",
     authDomain: "demo-open-balance.example.test", emulatorUrl: origin, demo: true,
   };
-  const user = { localId: "gallery-owner", email: workspace.billing_email, emailVerified: true };
+  const user = { tenantId: config.tenantId, localId: "gallery-owner", email: workspace.billing_email, emailVerified: true };
   // This token is consumed by the browser SDK and the intercepted fixture only.
   const tokenPart = value => Buffer.from(JSON.stringify(value)).toString("base64url");
   const idToken = tokenPart({ alg: "none" }) + "." + tokenPart({
@@ -61,7 +61,11 @@ async function installGalleryRoutes(context, origin, fixture, unexpected) {
 
 async function capture(page) {
   await expect(page.getByRole("heading", { name: "Open Balance workspace" })).toBeAttached();
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  // Exclude only the framework's screen-reader route announcer.
+  await expect.poll(() => page.getByRole("alert").evaluateAll(nodes => nodes.filter(node => {
+    const root = node.getRootNode();
+    return !(root instanceof ShadowRoot && root.host.localName === "next-route-announcer");
+  }).map(node => node.textContent))).toEqual([]);
   await page.evaluate(async () => {
     await document.fonts.ready;
     if (![...document.fonts].some(font => font.family === "Inter" && font.status === "loaded")) {

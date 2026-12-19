@@ -16,7 +16,7 @@ function day(offset) {
 }
 
 function line(description, quantity, price, currency = "USD") {
-  const unitMinor = toMinor(price, currency);
+  const unitMinor = toMinor(price, currency).toString();
   return { description, quantity, unitMinor, totalMinor: String(BigInt(unitMinor) * BigInt(quantity)) };
 }
 
