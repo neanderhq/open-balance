@@ -10,6 +10,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
 import pg from "pg";
+import { choose, fillItemizedDraft, openPaymentForm, openReminderActivity } from "./invoice-browser-journey.mjs";
 import { freePort } from "./test-server.mjs";
 
 const password = "fictional-acceptance-1";
@@ -248,11 +249,6 @@ async function register(page,email) {
   await page.getByLabel("Password",{exact:false}).fill(password);
   await page.getByRole("button",{name:"Create account",exact:true}).click();
   await page.getByRole("heading",{name:"Check your email"}).waitFor();
-}
-
-async function choose(page, name, option) {
-  await page.getByRole("combobox",{name}).click();
-  await page.getByRole("option",{name:option,exact:true}).click();
 }
 
 async function audit(page, name, expectedView = true) {
@@ -783,16 +779,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       await customerDialog.getByLabel("Billing address").fill("118 Juniper Lane\nPortland, OR 97205");
       await customerDialog.getByRole("button",{name:"Save customer"}).click();
       await customerDialog.waitFor({state:"hidden"});
-      await choose(finance,"Customer",customerName);
-      await quiz(finance,"Issue date",dates(-20));
-      await quiz(finance,"Due date",dates(-3));
-      await quiz(finance,"Description 1","Implementation services");
-      await quiz(finance,"Quantity 1","2");
-      await quiz(finance,"Unit price 1","2450.75");
-      await finance.getByRole("button",{name:"Add line item"}).click();
-      await quiz(finance,"Description 2","Support retainer");
-      await quiz(finance,"Unit price 2","880.50");
-      await expect(finance.getByText("Total USD 5,782.00")).toBeVisible();
+      await fillItemizedDraft(finance,{customer:customerName,issueDate:dates(-20),dueDate:dates(-3)});
       await audit(finance,"07-invoice-editor");
       await finance.getByRole("button",{name:"Save draft"}).click();
       await finance.getByRole("button",{name:"Review and send"}).waitFor();
@@ -832,14 +819,11 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       const reminder=findMail(protocol.messages,"Overdue invoice",billingEmail);
       stage("The overdue reminder is accepted");
       assert.deepEqual(Buffer.from(reminder.Content.Simple.Attachments[0].RawContent,"base64"),original);
-      await finance.getByRole("button",{name:"Activity",exact:true}).click();
-      await expect(finance.getByText("Reminder accepted by email provider",{exact:true})).toBeVisible();
+      await openReminderActivity(finance);
       await audit(finance,"09-reminder-activity");
 
       stage("Finance records the external payment");
-      await finance.getByRole("button",{name:"Record external payment"}).press("Enter");
-      const payment=finance.getByRole("dialog",{name:"Record external payment"});
-      await payment.getByLabel("External payment reference").fill("=CONTROLLED-BANK-2026");
+      const payment=await openPaymentForm(finance,"=CONTROLLED-BANK-2026");
       await audit(finance,"10-record-payment");
       await payment.getByRole("button",{name:"Record full payment"}).click();
       await payment.waitFor({state:"hidden"});

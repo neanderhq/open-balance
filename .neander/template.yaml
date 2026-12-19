@@ -16,11 +16,11 @@ included:
   - Finance workspace and email-bound invitations
   - Managed Postgres migrations
   - Fictional sample data
-thumbnail: template/thumbnail.png
+thumbnail: .neander/screenshots/cover.png
 screenshots:
-  - template/screenshots/invoice-draft.png
-  - template/screenshots/collections-activity.png
-  - template/screenshots/paid-invoice.png
+  - .neander/screenshots/invoice-draft.png
+  - .neander/screenshots/collections-activity.png
+  - .neander/screenshots/paid-invoice.png
 commands:
   install: [pnpm, install, --frozen-lockfile]
   check: [pnpm, run, check]
