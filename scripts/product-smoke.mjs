@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { CRC32C } from "@google-cloud/storage";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -45,7 +45,7 @@ async function readRequest(request) {
   return Buffer.concat(chunks);
 }
 
-async function protocolServer(native) {
+async function protocolServer(native, startingKey) {
   const recipients = new Set([ownerEmail,financeEmail,billingEmail,outsiderEmail,...quotaRecipients]);
   const messages = [];
   const submissions = [];
@@ -63,19 +63,8 @@ async function protocolServer(native) {
     try {
       const url = new URL(request.url,"http://127.0.0.1");
       const accountPath = "/cloud/auth/account-link";
-      const audience = "http://" + request.headers.host + accountPath;
-      if (url.pathname === "/computeMetadata/v1/instance/service-accounts/default/identity") {
-        assert.equal(request.headers["metadata-flavor"],"Google");
-        assert.equal(url.searchParams.get("audience"),audience);
-        const payload = Buffer.from(JSON.stringify({aud:audience,exp:Math.floor(Date.now()/1000)+3600,sub:"123456"})).toString("base64url");
-        response.writeHead(200,{"metadata-flavor":"Google"});
-        return response.end("open-balance-fixture." + payload + ".signature");
-      }
       if (url.pathname === accountPath && request.method === "POST") {
-        const header = request.headers.authorization ?? "";
-        assert.match(header,/^Bearer open-balance-fixture\.[\w-]+\.signature$/);
-        const claims = JSON.parse(Buffer.from(header.split(".")[1],"base64url").toString());
-        assert.equal(claims.aud,audience);
+        assert.ok(request.headers.authorization === "Bearer " + startingKey, "Expected the fixture app pass");
         const data = JSON.parse((await readRequest(request)).toString());
         assert.deepEqual(Object.keys(data).sort(),["email","purpose"]);
         assert.ok(recipients.has(data.email));
@@ -322,12 +311,20 @@ async function saveEmailCaptures(browser, messages, origin, issued, stressed) {
 }
 
 export async function createProductFixture({ origin, containerUrl, databaseUrl }) {
-  const native = await firebaseFixture();
-  let protocol;
+  const temporary = await mkdtemp(join(tmpdir(), "open-balance-runtime-"));
+  const startingKeyFile = join(temporary, "starting-key");
+  const startingKey = randomBytes(32).toString("base64url");
+  let native, protocol;
   try {
-    protocol = await protocolServer(native);
+    await writeFile(startingKeyFile, startingKey, { mode: 0o444 });
+    native = await firebaseFixture();
+    protocol = await protocolServer(native, startingKey);
   } catch (error) {
-    await native.close();
+    try {
+      await native?.close();
+    } finally {
+      await rm(temporary, { recursive:true, force:true });
+    }
     throw error;
   }
   const environment = {
@@ -335,7 +332,9 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
     NEANDER_AUTH_DOMAIN:native.project+".example.test",NEANDER_AUTH_API_KEY:"open-balance-fixture",NEANDER_AUTH_PROVIDERS:"password",
     FIREBASE_AUTH_EMULATOR_HOST:new URL(containerUrl(native.url)).host,OPEN_BALANCE_LOCAL_AUTH_URL:native.url,
     NEANDER_AUTH_ACCOUNT_LINK_URL:new URL("/cloud/auth/account-link",containerUrl(protocol.url)).href,
-    GCE_METADATA_HOST:new URL(containerUrl(protocol.url)).host,METADATA_SERVER_DETECTION:"assume-present",
+    NEANDER_AUTH_CREDENTIAL_MODE:"app-pass",
+    NEANDER_PUBLISHED_RUNTIME_URL:containerUrl(protocol.url),
+    NEANDER_STARTING_KEY_FILE:startingKeyFile,
     AWS_ENDPOINT_URL:containerUrl(protocol.url),AWS_REGION:"ap-south-1",AWS_ACCESS_KEY_ID:"fixture-key",AWS_SECRET_ACCESS_KEY:"fixture-secret",
     AWS_SES_CONFIGURATION_SET:"open-balance-fixture",NEANDER_EMAIL_FROM:"sender@example.test",
     AWS_SCHEDULER_GROUP:"open-balance-fixture",AWS_SCHEDULER_EXECUTION_ROLE_ARN:"arn:aws:iam::000000000000:role/fixture",
@@ -949,5 +948,12 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
     }
   }
 
-  return {environment,verify,close:async()=>{ await protocol.close();await native.close(); }};
+  return {environment,verify,close:async()=>{
+    try {
+      await protocol.close();
+      await native.close();
+    } finally {
+      await rm(temporary, { recursive:true, force:true });
+    }
+  }};
 }

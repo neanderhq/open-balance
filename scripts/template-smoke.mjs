@@ -65,7 +65,16 @@ async function expectReadyDatabase() {
 
 try {
   fixture = await createProductFixture({ origin, containerUrl, databaseUrl });
+  const {
+    NEANDER_AUTH_CREDENTIAL_MODE,
+    NEANDER_AUTH_ACCOUNT_LINK_URL,
+    NEANDER_STARTING_KEY_FILE: startingKeyFile,
+    ...environment
+  } = fixture.environment;
+  const mountedKey = "/run/secrets/neander_starting_key";
   await writeFile(bundle, environmentLines({
+    NEANDER_AUTH_CREDENTIAL_MODE,
+    NEANDER_AUTH_ACCOUNT_LINK_URL,
     DATABASE_URL: containerUrl(databaseUrl),
     OPEN_BALANCE_ORIGIN: origin,
     OPEN_BALANCE_RUNTIME_SECRET: runtimeSecret,
@@ -74,8 +83,10 @@ try {
   await docker("docker", [
     "run", "--detach", "--pull=never", "--init", "--name", appContainer,
     "--mount", `type=bind,source=${bundle},target=/run/secrets/neander_environment,readonly`,
+    "--mount", `type=bind,source=${startingKeyFile},target=${mountedKey},readonly`,
+    "--env", `NEANDER_STARTING_KEY_FILE=${mountedKey}`,
     ...networking,
-    ...Object.entries(fixture.environment).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
+    ...Object.entries(environment).flatMap(([key, value]) => ["--env", `${key}=${value}`]),
     image,
   ], { timeout: 60_000 });
   await waitReady(origin);
