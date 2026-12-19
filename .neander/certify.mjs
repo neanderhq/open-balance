@@ -85,14 +85,24 @@ const { config } = await (await app(api + '/config')).json();
 const credentials = { email: inbox.address, password: 'Open-Balance-cert-' + randomUUID(), returnSecureToken: true };
 const account = await identity(config, 'signUp', credentials);
 await post('/verify', {}, account.idToken);
-const verificationPath = '/account-action';
-const isVerification = url => new URLSearchParams(url.hash.slice(1)).get('mode') === 'verifyEmail';
-const verification = await waitForMail(inbox, /^Verify your Open Balance email$/, text =>
-  findLink(text, verificationPath, isVerification));
-const code = new URLSearchParams(findLink(verification.text, verificationPath, isVerification).hash.slice(1)).get('oobCode');
-assert.ok(code, 'Open Balance sent an email verification code');
-await identity(config, 'update', { oobCode: code });
-const { idToken } = await identity(config, 'signInWithPassword', credentials);
+
+async function accountActionCode(subject, mode) {
+  const matchingLink = text => findLink(text, '/account-action',
+    url => new URLSearchParams(url.hash.slice(1)).get('mode') === mode);
+  const message = await waitForMail(inbox, subject, matchingLink);
+  const code = new URLSearchParams(matchingLink(message.text).hash.slice(1)).get('oobCode');
+  assert.ok(code, 'Open Balance sent a code for ' + mode);
+  return code;
+}
+
+const verificationCode = await accountActionCode(/^Verify your Open Balance email$/, 'verifyEmail');
+await identity(config, 'update', { oobCode: verificationCode });
+const reset = await app(api + '/reset', { method: 'POST', body: { email: inbox.address } });
+assert.deepEqual(await reset.json(), { requested: true });
+const resetCode = await accountActionCode(/^Reset your Open Balance password$/, 'resetPassword');
+const newPassword = 'Open-Balance-cert-' + randomUUID();
+await identity(config, 'resetPassword', { oobCode: resetCode, newPassword });
+const { idToken } = await identity(config, 'signInWithPassword', { ...credentials, password: newPassword });
 const headers = bearer(idToken);
 const run = randomUUID();
 const name = 'Fictional Open Balance team ' + run;
@@ -133,7 +143,7 @@ try {
   await policy(false);
 }
 await writeFile(process.argv[2], JSON.stringify({
-  auth: passed('verified-owner:' + id),
+  auth: passed('verified-owner-password-reset:' + id),
   database: passed('issued-invoice:' + invoice),
   storage: passed('private-pdf:' + invoice),
   email: passed('scheduled-inbox:' + reminder.id),

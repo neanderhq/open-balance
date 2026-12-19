@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { CRC32C } from "@google-cloud/storage";
 import { createServer } from "node:http";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -45,12 +45,13 @@ async function readRequest(request) {
   return Buffer.concat(chunks);
 }
 
-async function protocolServer(native) {
-  const recipients = new Set([ownerEmail,financeEmail,billingEmail,outsiderEmail,...quotaRecipients]);
+async function protocolServer(native, startingKey, previewRecipients) {
+  const recipients = new Set([ownerEmail,financeEmail,billingEmail,outsiderEmail,...quotaRecipients,...previewRecipients]);
   const messages = [];
   const submissions = [];
   const objects = new Map();
   const accountRequests = [];
+  const previewRequests = [];
   let loseAccountResponse = false;
   let schedule;
   let outcome = "accepted";
@@ -63,13 +64,16 @@ async function protocolServer(native) {
     try {
       const url = new URL(request.url,"http://127.0.0.1");
       const accountPath = "/cloud/auth/account-link";
-      if (url.pathname === accountPath && request.method === "POST") {
-        assert.equal(request.headers.authorization, undefined, "The loopback emulator uses its own fixture endpoint");
+      const preview = url.pathname === "/fixture/preview/account-link";
+      if ((url.pathname === accountPath || preview) && request.method === "POST") {
+        if (!preview) {
+          assert.ok(request.headers.authorization === "Bearer " + startingKey, "Expected the fixture app pass");
+        }
         const data = JSON.parse((await readRequest(request)).toString());
         assert.deepEqual(Object.keys(data).sort(),["email","purpose"]);
-        assert.ok(recipients.has(data.email));
+        assert.ok(preview ? previewRecipients.includes(data.email) : recipients.has(data.email));
         assert.ok(["reset","verify"].includes(data.purpose));
-        accountRequests.push(data);
+        (preview ? previewRequests : accountRequests).push(data);
         const code = await native.accountCode(data.purpose,data.email);
         if (loseAccountResponse) {
           loseAccountResponse = false;
@@ -133,7 +137,7 @@ async function protocolServer(native) {
   await new Promise((resolve,reject) => server.listen(0,"127.0.0.1",resolve).once("error",reject));
   return {
     url:"http://127.0.0.1:" + server.address().port,
-    messages, submissions, objects, accountRequests, get schedule() { return schedule; },
+    messages, submissions, objects, accountRequests, previewRequests, get schedule() { return schedule; },
     fail: state => { outcome = state; },
     failAccountResponse: () => { loseAccountResponse = true; },
     close: () => new Promise(resolve => server.close(resolve)),
@@ -311,12 +315,24 @@ async function saveEmailCaptures(browser, messages, origin, issued, stressed) {
 }
 
 export async function createProductFixture({ origin, containerUrl, databaseUrl }) {
-  const native = await firebaseFixture();
-  let protocol;
+  const temporary = await mkdtemp(join(tmpdir(), "open-balance-runtime-"));
+  const startingKeyFile = join(temporary, "starting-key");
+  const startingKey = randomBytes(32).toString("base64url");
+  const previewRun = randomUUID();
+  const previewEmail = `preview-${previewRun}@example.test`;
+  const unavailableEmail = `preview-unavailable-${previewRun}@example.test`;
+  const previewRecipients = [previewEmail, unavailableEmail];
+  let native, protocol;
   try {
-    protocol = await protocolServer(native);
+    await writeFile(startingKeyFile, startingKey, { mode: 0o444 });
+    native = await firebaseFixture();
+    protocol = await protocolServer(native, startingKey, previewRecipients);
   } catch (error) {
-    await native.close();
+    try {
+      await native?.close();
+    } finally {
+      await rm(temporary, { recursive:true, force:true });
+    }
     throw error;
   }
   const environment = {
@@ -324,7 +340,9 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
     NEANDER_AUTH_DOMAIN:native.project+".example.test",NEANDER_AUTH_API_KEY:"open-balance-fixture",NEANDER_AUTH_PROVIDERS:"password",
     FIREBASE_AUTH_EMULATOR_HOST:new URL(containerUrl(native.url)).host,OPEN_BALANCE_LOCAL_AUTH_URL:native.url,
     NEANDER_AUTH_ACCOUNT_LINK_URL:new URL("/cloud/auth/account-link",containerUrl(protocol.url)).href,
-    GCE_METADATA_HOST:new URL(containerUrl(protocol.url)).host,METADATA_SERVER_DETECTION:"assume-present",
+    NEANDER_AUTH_CREDENTIAL_MODE:"app-pass",
+    NEANDER_PUBLISHED_RUNTIME_URL:containerUrl(protocol.url),
+    NEANDER_STARTING_KEY_FILE:startingKeyFile,
     AWS_ENDPOINT_URL:containerUrl(protocol.url),AWS_REGION:"ap-south-1",AWS_ACCESS_KEY_ID:"fixture-key",AWS_SECRET_ACCESS_KEY:"fixture-secret",
     AWS_SES_CONFIGURATION_SET:"open-balance-fixture",NEANDER_EMAIL_FROM:"sender@example.test",
     AWS_SCHEDULER_GROUP:"open-balance-fixture",AWS_SCHEDULER_EXECUTION_ROLE_ARN:"arn:aws:iam::000000000000:role/fixture",
@@ -337,6 +355,48 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
     method,headers:{ ...(token?{authorization:"Bearer "+token}:{}), ...(body!==undefined?{"content-type":"application/json"}:{}) },
     body:body===undefined?undefined:JSON.stringify(body),
   });
+
+  async function verifyPreview(installHelper) {
+    const unavailableToken = await native.signUp(unavailableEmail);
+    const token = await native.signUp(previewEmail);
+    const before = protocol.submissions.length;
+    const publishedBefore = protocol.accountRequests.length;
+
+    const unavailableVerification = await call("/verify", unavailableToken, "POST", {});
+    const unavailableReset = await call("/reset", undefined, "POST", { email: unavailableEmail });
+    for (const response of [unavailableVerification, unavailableReset]) {
+      assert.equal(response.status, 503, "Account email requires the mounted Preview helper");
+      assert.deepEqual(await response.json(), { error: "The request could not complete. Try again." });
+    }
+    assert.equal(protocol.submissions.length, before, "A missing Preview helper must send no mail");
+    assert.deepEqual(protocol.previewRequests, []);
+
+    await installHelper(containerUrl(protocol.url));
+    const rejected = await call("/verify", "invalid-fixture-token", "POST", {});
+    assert.equal(rejected.status, 401, "A rejected Firebase identity must fail verification");
+    assert.equal(protocol.submissions.length, before, "A rejected identity must send no verification mail");
+    assert.deepEqual(protocol.previewRequests, [], "A rejected identity must never reach the helper");
+
+    const verification = await call("/verify", token, "POST", {});
+    const reset = await call("/reset", undefined, "POST", { email: previewEmail });
+    for (const response of [verification, reset]) {
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { requested: true });
+    }
+    assert.deepEqual(protocol.previewRequests, [
+      { purpose: "verify", email: previewEmail },
+      { purpose: "reset", email: previewEmail },
+    ]);
+    assert.equal(protocol.accountRequests.length, publishedBefore, "Preview must use only its mounted helper");
+    assert.deepEqual(protocol.submissions.slice(before), [previewEmail, previewEmail]);
+    for (const [subject, mode] of [["Verify", "verifyEmail"], ["Reset", "resetPassword"]]) {
+      const link = new URL(actionUrl(findMail(protocol.messages, subject, previewEmail), origin));
+      const query = new URLSearchParams(link.hash.slice(1));
+      assert.equal(link.pathname, "/account-action");
+      assert.equal(query.get("mode"), mode);
+      assert.ok(query.get("oobCode"), "The Preview helper's action code must reach the email");
+    }
+  }
   const tick = async () => {
     assert.ok(protocol.schedule,"Expected a native Scheduler registration");
     const {token} = JSON.parse(protocol.schedule.Target.Input);
@@ -938,5 +998,12 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
     }
   }
 
-  return {environment,verify,close:async()=>{ await protocol.close();await native.close(); }};
+  return {environment,previewRecipients,verify,verifyPreview,close:async()=>{
+    try {
+      await protocol.close();
+      await native.close();
+    } finally {
+      await rm(temporary, { recursive:true, force:true });
+    }
+  }};
 }
