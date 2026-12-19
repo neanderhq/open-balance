@@ -1,122 +1,55 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
-import { setTimeout as delay } from "node:timers/promises";
-import { accountLinkFixture } from "./account-links-fixture.mjs";
+import {test} from "node:test";
+import {mkdtemp, writeFile, rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import { managedAccountCode } from "../server/account-links.ts";
 
-const unavailable = "Managed account link generation is unavailable";
-
-test("the real preview SDK exchanges its executable assertion and requests the scoped ID token", async context => {
-  const fixture = await accountLinkFixture(context);
-  assert.equal((await fixture.request("preview")).value, "fixture-account-code");
-  assert.deepEqual(fixture.events, [
-    "sts", "iam", { action: { purpose: "verify", email: "owner@example.test" } },
-  ]);
-
-  fixture.fail("");
-  fixture.respond({ status: "no_action" });
-  assert.equal((await fixture.request("preview", "reset", "missing@example.test")).value, null);
-  assert.deepEqual(fixture.events, [
-    "sts", "iam", { action: { purpose: "reset", email: "missing@example.test" } },
-  ]);
-
-  fixture.fail("");
-  fixture.respond({ status: "issued", code: "hostile\nprovider-value" });
-  assert.equal((await fixture.request("preview")).error, unavailable);
-  assert.equal(fixture.events.filter(value => typeof value === "object").length, 1);
-
-  fixture.fail("");
-  fixture.respond({ error: "private example payload" }, 503);
-  assert.equal((await fixture.request("preview")).error, unavailable);
-  assert.equal(fixture.events.length, 3);
-
-  fixture.fail("account-redirect");
-  assert.equal((await fixture.request("preview")).error, unavailable);
-  assert.deepEqual(fixture.events, [
-    "sts", "iam", { action: { purpose: "verify", email: "owner@example.test" } },
-  ]);
-});
-
-test("preview IAM denial and connection reset never reach account-link issuance", async context => {
-  const fixture = await accountLinkFixture(context);
-  fixture.fail("iam-denied");
-  assert.equal((await fixture.request("preview", "reset")).error, unavailable);
-  assert.deepEqual(fixture.events, ["sts", "iam"]);
-
-  fixture.fail("iam-reset");
-  assert.equal((await fixture.request("preview", "reset")).error, unavailable);
-  assert.deepEqual(fixture.events, ["sts", "iam"]);
-});
-
-test("Cloud Run uses attached metadata and fails closed on metadata denial", async context => {
-  const fixture = await accountLinkFixture(context);
-  assert.equal((await fixture.request("published", "reset")).value, "fixture-account-code");
-  assert.deepEqual(fixture.events, [
-    "metadata", { action: { purpose: "reset", email: "owner@example.test" } },
-  ]);
-
-  fixture.fail("metadata-denied");
-  assert.equal((await fixture.request("published", "reset")).error, unavailable);
-  assert.deepEqual(fixture.events, ["metadata"]);
-});
-
-test("stalled Google credential requests return a bounded unavailable result", { concurrency: true, timeout: 22_000 }, async context => {
-  await Promise.all([
-    context.test("preview STS has an app deadline", async subtest => {
-      const fixture = await accountLinkFixture(subtest);
-      fixture.fail("sts-stall");
-      const outcome = await fixture.request("preview", "reset");
-      assert.equal(outcome.error, unavailable);
-      assert.ok(outcome.elapsed < 13_500);
-      assert.deepEqual(fixture.events, ["sts"]);
-    }),
-    context.test("preview IAM honors the SDK transport deadline", async subtest => {
-      const fixture = await accountLinkFixture(subtest);
-      fixture.fail("iam-stall");
-      const outcome = await fixture.request("preview", "reset");
-      assert.equal(outcome.error, unavailable);
-      assert.ok(outcome.elapsed < 11_500);
-      assert.deepEqual(fixture.events, ["sts", "iam"]);
-    }),
-    context.test("published metadata has an app deadline", async subtest => {
-      const fixture = await accountLinkFixture(subtest);
-      fixture.fail("metadata-stall");
-      const attempts = await fixture.request("published", "reset", "owner@example.test", 3);
-      assert.equal(attempts.length, 4);
-      for (const outcome of attempts) {
-        assert.equal(outcome.error, unavailable);
-        assert.ok(outcome.elapsed < 13_500);
-      }
-      assert.ok(attempts[3].elapsed < 500);
-      assert.deepEqual(fixture.events, ["metadata"]);
-    }),
-  ]);
-});
-
-test("credential recovery works in the same process after a deadline", { concurrency: true, timeout: 22_000 }, async context => {
-  await Promise.all([
-    ["preview", "sts-stall", ["sts"], ["sts", "iam"], "verify"],
-    ["published", "metadata-stall", ["metadata"], ["metadata"], "reset"],
-  ].map(([mode, fault, stalled, recovered, purpose]) => context.test(mode, async subtest => {
-    const fixture = await accountLinkFixture(subtest);
-    fixture.fail(fault);
-    const app = fixture.persistentClient(mode);
-    const expired = await app.request("reset", "stalled@example.test");
-    assert.equal(expired.error, unavailable);
-    assert.ok(expired.elapsed < 13_500);
-    assert.deepEqual(fixture.events, stalled);
-    fixture.recover();
-
-    const until = performance.now() + 2_000;
-    let next;
-    do {
-      next = await app.request(purpose, "recovered@example.test");
-      if (!next.error) break;
-      assert.equal(next.error, unavailable);
-      await delay(25);
-    } while (performance.now() < until);
-    assert.equal(next.value, "fixture-account-code");
-    assert.deepEqual(fixture.events, [
-      ...recovered, { action: { purpose, email: "recovered@example.test" } },
-    ]);
-  })));
+test("shared account links are scoped to the mounted credential and never use a workload ID token", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "account-link-test-"));
+  const keyFile = join(dir, "starting-key");
+  const helper = join(dir, "preview.cjs");
+  const key = "a".repeat(43);
+  const endpoint = "https://runtime.example.test/cloud/auth/account-link";
+  await writeFile(keyFile, key, {mode: 0o600});
+  await writeFile(helper, "exports.requestPreviewAccountLink = async (purpose, email) => purpose === 'verify' ? 'preview-code' : null;");
+  const prior = process.env;
+  process.env = {...prior, NEANDER_AUTH_ACCOUNT_LINK_URL: endpoint, NEANDER_AUTH_CREDENTIAL_MODE: "app-pass",
+    NEANDER_PUBLISHED_RUNTIME_URL: "https://runtime.example.test", NEANDER_STARTING_KEY_FILE: keyFile};
+  delete process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
+  t.after(async () => { process.env = prior; await rm(dir, {recursive: true, force: true}); });
+  let status = 200;
+  let body = {status: "issued", code: "shared-code"};
+  const calls = t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(String(url), endpoint);
+    assert.equal(new Headers(options.headers).get("authorization"), "Bearer " + key);
+    assert.equal(options.redirect, "error");
+    assert.deepEqual(JSON.parse(options.body), {purpose: "reset", email: "owner@example.test"});
+    return Response.json(body, {status});
+  });
+  const reset = () => managedAccountCode("reset", "owner@example.test");
+  assert.equal(await reset(), "shared-code");
+  status = 403;
+  await assert.rejects(reset);
+  status = 200; body = {status: "no_action"};
+  assert.equal(await reset(), null);
+  body = {status: "issued", code: null};
+  await assert.rejects(reset);
+  body = {status: "issued", code: "recovered"};
+  assert.equal(await reset(), "recovered");
+  process.env.NEANDER_AUTH_CREDENTIAL_MODE = "google-id-token";
+  await assert.rejects(reset);
+  process.env.NEANDER_AUTH_CREDENTIAL_MODE = "app-pass";
+  process.env.NEANDER_AUTH_ACCOUNT_LINK_URL = "https://wrong.example.test/cloud/auth/account-link";
+  await assert.rejects(reset);
+  process.env.NEANDER_AUTH_ACCOUNT_LINK_URL = endpoint;
+  await writeFile(keyFile, "invalid");
+  await assert.rejects(reset);
+  assert.equal(calls.mock.callCount(), 5);
+  delete process.env.NEANDER_AUTH_ACCOUNT_LINK_URL;
+  delete process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+  process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER = helper;
+  assert.equal(await managedAccountCode("verify", "owner@example.test"), "preview-code");
+  assert.equal(await reset(), null);
+  assert.equal(calls.mock.callCount(), 5);
 });
