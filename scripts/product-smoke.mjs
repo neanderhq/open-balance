@@ -63,19 +63,8 @@ async function protocolServer(native) {
     try {
       const url = new URL(request.url,"http://127.0.0.1");
       const accountPath = "/cloud/auth/account-link";
-      const audience = "http://" + request.headers.host + accountPath;
-      if (url.pathname === "/computeMetadata/v1/instance/service-accounts/default/identity") {
-        assert.equal(request.headers["metadata-flavor"],"Google");
-        assert.equal(url.searchParams.get("audience"),audience);
-        const payload = Buffer.from(JSON.stringify({aud:audience,exp:Math.floor(Date.now()/1000)+3600,sub:"123456"})).toString("base64url");
-        response.writeHead(200,{"metadata-flavor":"Google"});
-        return response.end("open-balance-fixture." + payload + ".signature");
-      }
       if (url.pathname === accountPath && request.method === "POST") {
-        const header = request.headers.authorization ?? "";
-        assert.match(header,/^Bearer open-balance-fixture\.[\w-]+\.signature$/);
-        const claims = JSON.parse(Buffer.from(header.split(".")[1],"base64url").toString());
-        assert.equal(claims.aud,audience);
+        assert.equal(request.headers.authorization, undefined, "The loopback emulator uses its own fixture endpoint");
         const data = JSON.parse((await readRequest(request)).toString());
         assert.deepEqual(Object.keys(data).sort(),["email","purpose"]);
         assert.ok(recipients.has(data.email));
