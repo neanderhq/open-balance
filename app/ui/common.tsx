@@ -49,7 +49,7 @@ export function AccessFrame({ title, description, children, alternate }: {
   return <main className="entry-layout">
     <div className="entry-column">
       <div className="entry-identity">
-        <span data-ui="brand-mark" data-auth="" aria-hidden="true"><ReceiptText /></span><span data-ui="brand-name">Open Balance</span>
+        <span data-ui="brand-mark" data-auth="" aria-hidden="true"><ReceiptText /></span><span data-ui="brand-name">Invoicing</span>
       </div>
       <section className="entry-card" aria-labelledby="entry-title">
         <h1 id="entry-title">{title}</h1>

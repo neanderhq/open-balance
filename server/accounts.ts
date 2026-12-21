@@ -54,10 +54,10 @@ export async function sendAccountEmail(kind: "verify" | "reset", input: { actor:
     key: reservation.key, kind, expires: new Date(Date.now() + 15 * 60 * 1000),
     mail: composeMail({
       recipient: target,
-      subject: isVerify ? "Verify your Open Balance email" : "Reset your Open Balance password",
+      subject: isVerify ? "Verify your Invoicing email" : "Reset your Invoicing password",
       preview: isVerify ? "Confirm your email address to enter your workspace." : "Use this link to choose a new password.",
       heading: isVerify ? "Verify your email" : "Reset your password",
-      paragraphs: [isVerify ? "Confirm this email address to create or join a workspace." : "We received a request to reset your Open Balance password."],
+      paragraphs: [isVerify ? "Confirm this email address to create or join a workspace." : "We received a request to reset your Invoicing password."],
       action: { label: isVerify ? "Verify email address" : "Choose a new password", url },
       footer: "Identity Platform checks this one-time link. If you did not request it, you can ignore this message.",
     }),
@@ -97,7 +97,7 @@ export async function inviteFinance(actor: Actor, workspaceId: string, value: un
     return await enqueue(client, { key: "invite:" + created.id, kind: "invite", workspaceId, initiatorUid: actor.uid, inviteId: created.id, expires: expiry,
       mail: composeMail({
         recipient: data.email,
-        subject: "Join " + workspace.name + " in Open Balance",
+        subject: "Join " + workspace.name + " in Invoicing",
         preview: "You were invited to join the finance team.",
         heading: "You’re invited to " + workspace.name,
         paragraphs: ["Join as a Finance member to manage customers, issue invoices and record external payments.", "Sign in using this invited email address."],

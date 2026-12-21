@@ -95,11 +95,11 @@ async function accountActionCode(subject, mode) {
   return code;
 }
 
-const verificationCode = await accountActionCode(/^Verify your Open Balance email$/, 'verifyEmail');
+const verificationCode = await accountActionCode(/^Verify your Invoicing email$/, 'verifyEmail');
 await identity(config, 'update', { oobCode: verificationCode });
 const reset = await app(api + '/reset', { method: 'POST', body: { email: inbox.address } });
 assert.deepEqual(await reset.json(), { requested: true });
-const resetCode = await accountActionCode(/^Reset your Open Balance password$/, 'resetPassword');
+const resetCode = await accountActionCode(/^Reset your Invoicing password$/, 'resetPassword');
 const newPassword = 'Open-Balance-cert-' + randomUUID();
 await identity(config, 'resetPassword', { oobCode: resetCode, newPassword });
 const { idToken } = await identity(config, 'signInWithPassword', { ...credentials, password: newPassword });

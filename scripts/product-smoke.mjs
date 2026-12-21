@@ -278,7 +278,7 @@ async function saveEmailCaptures(browser, messages, origin, issued, stressed) {
   const selected = [
     ["account-verification",findMail(messages,"Verify",ownerEmail)],
     ["password-reset",findMail(messages,"Reset",ownerEmail)],
-    ["finance-invite",messages.find(data => data.Content.Simple.Subject.Data.includes(" in Open Balance") && data.Destination.ToAddresses[0]===financeEmail)],
+    ["finance-invite",messages.find(data => data.Content.Simple.Subject.Data.includes(" in Invoicing") && data.Destination.ToAddresses[0]===financeEmail)],
     ["issued-invoice",issued],
     ["issued-invoice-stress",stressed],
     ["overdue-reminder",findMail(messages,"Overdue invoice",billingEmail)],

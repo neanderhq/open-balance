@@ -60,7 +60,7 @@ async function installGalleryRoutes(context, origin, fixture, unexpected) {
 }
 
 async function capture(page) {
-  await expect(page.getByRole("heading", { name: "Open Balance workspace" })).toBeAttached();
+  await expect(page.getByRole("heading", { name: "Invoicing workspace" })).toBeAttached();
   // Exclude only the framework's screen-reader route announcer.
   await expect.poll(() => page.getByRole("alert").evaluateAll(nodes => nodes.filter(node => {
     const root = node.getRootNode();

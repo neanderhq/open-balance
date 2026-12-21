@@ -1,6 +1,6 @@
-# Open Balance
+# Invoicing
 
-Open Balance is a finance workspace for digital companies that invoice business customers and reconcile payments in an existing accounting system. Finance can prepare itemized drafts, issue numbered PDF invoices by email, see what is overdue, follow up automatically, record full payments received elsewhere and reconcile invoices and payments with CSV exports.
+Invoicing is a finance workspace for digital companies that invoice business customers and reconcile payments in an existing accounting system. Finance can prepare itemized drafts, issue numbered PDF invoices by email, see what is overdue, follow up automatically, record full payments received elsewhere and reconcile invoices and payments with CSV exports.
 
 The self-service Owner creates the workspace and invites Finance to a verified mailbox. Owners manage billing identity, membership and reminder policy. Finance manages customers and invoices, records payments and exports data. Customers receive email and PDF attachments. The app does not receive or move funds.
 
