@@ -237,7 +237,7 @@ async function verifyAccount(page, messages, origin, recipient) {
   await page.goto(actionUrl(findMail(messages,"Verify",recipient),origin));
   await page.getByRole("button",{name:"Verify email address"}).click();
   await page.getByRole("heading",{name:"Email verified"}).waitFor();
-  await page.getByRole("link",{name:"Back to Open Balance"}).click();
+  await page.getByRole("link",{name:"Back to Invoicing"}).click();
   const confirm = page.getByRole("button",{name:"I’ve verified my email"});
   await confirm.or(page.getByRole("heading",{name:/Create a workspace|Join the finance team|Open Balance workspace/})).first().waitFor();
   if (await confirm.isVisible()) await confirm.click();
@@ -705,7 +705,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       await quiz(owner,"Workspace name",workspaceName);
       await quiz(owner,"Billing reply address",ownerEmail);
       await owner.getByRole("button",{name:"Create workspace",exact:true}).click();
-      await owner.getByRole("heading",{name:"Open Balance workspace"}).waitFor();
+      await owner.getByRole("heading",{name:"Invoicing workspace"}).waitFor();
       await audit(owner,"03-empty-invoices");
       await navigate(owner,"Workspace settings");
       stage("Owner invites Finance and enables reminders");
@@ -752,7 +752,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       await finance.getByRole("heading",{name:"Join the finance team"}).waitFor();
       await audit(finance,"06-invited-finance");
       await finance.getByRole("button",{name:"Accept Finance invitation"}).click();
-      await finance.getByRole("heading",{name:"Open Balance workspace"}).waitFor();
+      await finance.getByRole("heading",{name:"Invoicing workspace"}).waitFor();
       const beforeLoss = { links:protocol.accountRequests.length,mail:protocol.messages.length };
       protocol.failAccountResponse();
       const lostCode = await call("/reset",undefined,"POST",{email:financeEmail});
@@ -876,7 +876,7 @@ export async function createProductFixture({ origin, containerUrl, databaseUrl }
       await freshContext.close();
       await outsidePage.getByLabel("Workspace name").fill("Juniper Ledger Studio");
       await outsidePage.getByRole("button",{name:"Create workspace",exact:true}).click();
-      await outsidePage.getByRole("heading",{name:"Open Balance workspace"}).waitFor();
+      await outsidePage.getByRole("heading",{name:"Invoicing workspace"}).waitFor();
       assert.equal((await call(invoiceUrl,outsider)).status,404);
       assert.equal((await call(invoiceUrl+"/pdf",outsider)).status,404);
       assert.equal((await call(workspace+"/export/payments",outsider)).status,404);
