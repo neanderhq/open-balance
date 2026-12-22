@@ -8,7 +8,7 @@ import type { Metadata } from "next";
 import type { ReactNode } from "react";
 
 export const metadata: Metadata = {
-  title: { default: "Invoicing", template: "%s · Invoicing" },
+  title: { default: "Neander Invoicing", template: "%s · Neander Invoicing" },
   description: "A finance workspace for invoices, overdue follow-ups and external payments.",
   robots: { index: false, follow: false },
   referrer: "no-referrer",
