@@ -1,7 +1,7 @@
 contract_version: 1
 minimum_neander_release: "2026.12.1797358504"
 id: open-balance
-title: Neander Invoicing
+title: Neander Invoicing & Collections
 description: |
   Prepare numbered B2B invoices, email itemized PDFs, and follow up on overdue accounts.
 

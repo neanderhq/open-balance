@@ -32,7 +32,7 @@ function customerFont(value: string, fallback: "noto" | "noto-bold" = "noto") {
 export async function renderPdf(snapshot: Snapshot) {
   const [regular, bold, unicode] = await (fonts ??= Promise.all([readFile(fontPath), readFile(boldPath), readFile(unicodePath)]));
   const doc = new PDFDocument({ size: "LETTER", margin: 62, bufferPages: true,
-    info: { Title: reference(snapshot.number), Author: "Neander Invoicing" } });
+    info: { Title: reference(snapshot.number), Author: "Neander Invoicing & Collections" } });
   const chunks: Buffer[] = [];
   const complete = new Promise<Buffer>((resolve, reject) => {
     doc.on("data", data => chunks.push(Buffer.from(data)));

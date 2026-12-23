@@ -126,7 +126,7 @@ export function Entry() {
     return () => window.removeEventListener("hashchange", readInvitation);
   }, []);
 
-  if (!ready || user === undefined) return <AccessFrame title="Neander Invoicing" description={error ? "Workspace sign-in needs managed identity." : "Loading your secure workspace."}>
+  if (!ready || user === undefined) return <AccessFrame title="Neander Invoicing & Collections" description={error ? "Workspace sign-in needs managed identity." : "Loading your secure workspace."}>
     <ErrorMessage>{error}</ErrorMessage>
     {error && <Button className="entry-primary" onClick={load}>Try again</Button>}
   </AccessFrame>;
@@ -228,7 +228,7 @@ export function AccountAction() {
   }, []);
 
   const isReset = action?.mode === "resetPassword";
-  const back = <Button asChild variant="secondary" className="entry-secondary"><Link href="/">Back to Neander Invoicing</Link></Button>;
+  const back = <Button asChild variant="secondary" className="entry-secondary"><Link href="/">Back to Neander Invoicing &amp; Collections</Link></Button>;
   if (done) return <AccessFrame title={isReset ? "Password changed" : "Email verified"} description={isReset ? "Sign in with your new password." : "Return to your workspace to finish signing in."}
     alternate={back} />;
   if (!captured || !ready || !action) return <AccessFrame title="Account action" description={!captured ? "Opening your secure link." : action ? "Connecting to managed identity." : "Open the latest link from your email."}
@@ -236,7 +236,7 @@ export function AccountAction() {
     {error && <><ErrorMessage>{error}</ErrorMessage><Button className="entry-primary" onClick={load}>Try again</Button></>}
   </AccessFrame>;
 
-  return <AccessFrame title={isReset ? "Choose a new password" : "Verify your email"} description={isReset ? "Use at least 12 characters." : "Confirm your address to continue to Neander Invoicing."}
+  return <AccessFrame title={isReset ? "Choose a new password" : "Verify your email"} description={isReset ? "Use at least 12 characters." : "Confirm your address to continue to Neander Invoicing & Collections."}
     alternate={back}>
     <form className="grid gap-5" onSubmit={event => {
       const values = new FormData(event.currentTarget);
@@ -257,7 +257,7 @@ export function AccountAction() {
           }
           setDone(true);
         } catch {
-          throw new Error("This link is unavailable or expired. Request a new email from Neander Invoicing.");
+          throw new Error("This link is unavailable or expired. Request a new email from Neander Invoicing & Collections.");
         }
       });
     }}>

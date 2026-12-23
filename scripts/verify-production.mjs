@@ -20,14 +20,14 @@ try {
   browser=await chromium.launch({headless:true});const page=await browser.newPage();const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
   await page.goto(origin,{waitUntil:'networkidle'});
-  assert.equal(await page.title(),project.name);await page.getByRole('heading',{name:'Neander Invoicing'}).waitFor();
+  assert.equal(await page.title(),project.name);await page.getByRole('heading',{name:'Neander Invoicing & Collections'}).waitFor();
   const assets=await page.locator('script[src]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('src')));
   assert.ok(assets.some(s=>s.startsWith('/_next/static/')));
   for(const asset of assets){const r=await fetch(new URL(asset,origin));assert.equal(r.status,200);}
   mkdirSync('test-results',{recursive:true});await page.screenshot({path:'test-results/desktop.png',fullPage:true});
   await page.setViewportSize({width:390,height:844});assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
   await page.screenshot({path:'test-results/mobile.png',fullPage:true});assert.deepEqual(errors,[]);
-  execFileSync('docker',['restart',name],{stdio:'pipe'});await waitReady(origin);await page.reload();await page.getByRole('heading',{name:'Neander Invoicing'}).waitFor();
+  execFileSync('docker',['restart',name],{stdio:'pipe'});await waitReady(origin);await page.reload();await page.getByRole('heading',{name:'Neander Invoicing & Collections'}).waitFor();
   console.log('PASS: built-container health/404, normal Open Balance entry, static JS, restart and mobile-width smoke.');
 } finally {
   await browser?.close();const result=spawnSync('docker',['rm','--force',name],{stdio:'pipe'});

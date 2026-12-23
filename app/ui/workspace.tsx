@@ -260,7 +260,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
 
   return <>
     <WorkspaceAccount name={user.displayName || user.email || "Account"} email={user.email || workspace.name} signOut={onSignOut} />
-    <header className="sr-only"><h1>Neander Invoicing workspace</h1></header>
+    <header className="sr-only"><h1>Neander Invoicing &amp; Collections workspace</h1></header>
     <div ref={shell} onSubmitCapture={() => setNotice("")}><AttioFramework model={model} actions={collectionActions} /></div>
     {(notice || status.error) && <div className="pointer-events-none fixed inset-x-4 bottom-4 z-40 mx-auto max-w-sm"><ErrorMessage>{status.error}</ErrorMessage><StatusMessage>{notice}</StatusMessage></div>}
     <Dialog open={!!overlay} onOpenChange={value => { if (!value) close(); }}>
@@ -269,7 +269,7 @@ export function BalanceWorkspace({ id, workspaces, user, demo, onSignOut, onSele
         onCloseAutoFocus={event => { const target = trigger.current; if (target?.isConnected) { event.preventDefault(); target.focus(); } }}>
         <DialogHeader><DialogTitle>{overlayTitle}</DialogTitle>
           <DialogDescription>{overlay?.type === "issue" ? "The billing contact will receive the numbered PDF by email."
-            : overlay?.type === "payment" ? "Record the full amount already received outside Neander Invoicing. This stops reminders."
+            : overlay?.type === "payment" ? "Record the full amount already received outside Neander Invoicing & Collections. This stops reminders."
             : overlay?.type === "customer" ? "Use the contact who should receive invoices and reminders."
             : "Update the customer, dates and line items for this draft."}</DialogDescription>
         </DialogHeader>
