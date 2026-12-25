@@ -12,7 +12,7 @@
 [data-ui="brand-name"] { font-size: 14px; font-weight: 600; line-height: 20px; white-space: nowrap; }
 [data-ui="brand-mark"][data-auth] { width: 44px; height: 44px; }
 [data-ui="brand-mark"][data-auth] svg { width: 24px; height: 24px; }
-[data-auth] + [data-ui="brand-name"] { font-size: 28px; line-height: 1.2; }
+[data-auth] + [data-ui="brand-name"] { font-size: clamp(20px, 6vw, 28px); line-height: 1.2; white-space: normal; text-wrap: balance; }
 
 /* Import once after the app theme. Keep focus, disabled and sizing behavior
    on the underlying Button. Apply data-progress-fill to the indicator only. */

@@ -32,7 +32,7 @@ type Content = {
 export function composeMail(content: Content): Mail {
   const { recipient, replyTo, subject, preview, heading, paragraphs, facts, action, footer } = content;
   const text = [
-    "Open Balance", heading, ...paragraphs,
+    "Neander Invoicing & Collections", heading, ...paragraphs,
     ...(facts ? [facts.map(([name, value]) => name + ": " + value).join("\n")] : []),
     ...(action ? [action.label + ": " + action.url] : []), footer,
   ].join("\n\n");
@@ -47,7 +47,7 @@ export function composeMail(content: Content): Mail {
     '<div aria-hidden="true" style="display:none;max-height:0;overflow:hidden;">' + escape(preview) + '</div>' +
     '<div style="box-sizing:border-box;max-width:600px;margin:auto;padding:20px 14px;overflow-wrap:anywhere;">' +
     '<div style="background:#fff;border:1px solid #c7cfdb;border-radius:12px;padding:22px;">' +
-    '<p style="font-size:15px;margin:0 0 22px;color:#233a5e;font-weight:bold;">Open Balance</p>' +
+    '<p style="font-size:15px;margin:0 0 22px;color:#233a5e;font-weight:bold;">Neander Invoicing & Collections</p>' +
     '<h1 style="font-size:25px;line-height:1.2;margin:0 0 14px;">' + escape(heading) + '</h1>' +
     paragraphs.map(value => '<p style="margin:0 0 14px;">' + escape(value) + "</p>").join("") +
     (detail ? '<div style="background:#eff2f6;padding:14px 14px 6px;border-radius:7px;margin:20px 0;">' + detail + "</div>" : "") +

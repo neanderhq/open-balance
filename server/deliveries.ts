@@ -21,7 +21,7 @@ export function invoiceMail(snapshot: Snapshot, reminder = false) {
       reminder ? sender + " has an outstanding invoice for your attention." : sender + " has issued the attached invoice.",
     ],
     facts: [["Invoice", ref], ["Amount", money(snapshot.total, snapshot.currency)], ["Due date", dateLabel(snapshot.dueDate)]],
-    footer: "This message was sent for " + sender + " using Open Balance. Reply to this email with a billing question.",
+    footer: "This message was sent for " + sender + " using Neander Invoicing & Collections. Reply to this email with a billing question.",
   });
 }
 
