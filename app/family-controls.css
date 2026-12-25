@@ -207,3 +207,6 @@ body [data-slot="select-trigger"] > [data-slot="select-value"] {
 @media (max-width: 767px) {
   .entry-inline-link { min-height: 44px; }
 }
+
+/* Product identity */
+[data-ui="brand-mark"] { background: #065f46; color: #fff; }
